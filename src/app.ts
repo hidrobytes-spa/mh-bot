@@ -7,11 +7,12 @@ import { crearTelegramReal } from './telegram/real.js';
 import type { Telegram } from './telegram/tipos.js';
 import type { Api } from './bot/comandos.js';
 import { Navegador, type ApiConsultas } from './bot/navegacion.js';
+import type { ApiEscritura } from './bot/escritura.js';
 
 export interface Dependencias {
   /** Para pruebas: un Telegram o una API distintos de los reales. */
   telegram?: Telegram;
-  api?: Api & ApiConsultas;
+  api?: Api & ApiConsultas & Partial<ApiEscritura>;
   fetchFn?: typeof fetch;
   dormir?: (ms: number, senal?: AbortSignal) => Promise<void>;
 }
@@ -33,7 +34,7 @@ export function crearAplicacion(cfg: Config, deps: Dependencias = {}): Aplicacio
   const servicio = cfg.BOT_HABILITADO
     ? new ServicioBot({
       telegram: deps.telegram ?? crearTelegramReal({ token: cfg.TELEGRAM_BOT_TOKEN!, urlBase: cfg.TELEGRAM_API_URL, fetchFn: deps.fetchFn }),
-      api: api!, navegador: new Navegador({ api: api!, appUrl: cfg.APP_URL }),
+      api: api!, navegador: new Navegador({ api: api!, appUrl: cfg.APP_URL, ...(cfg.BOT_ESCRITURA ? { escritura: api! as ApiEscritura } : {}) }),
       pollTimeoutS: cfg.POLL_TIMEOUT_S, limitePorMin: cfg.BOT_LIMITE_POR_MIN, esperaErrorMaxS: cfg.ESPERA_ERROR_MAX_S, dormir: deps.dormir,
     })
     : null;

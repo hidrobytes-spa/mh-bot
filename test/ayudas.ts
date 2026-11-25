@@ -1,6 +1,7 @@
 import { metricas } from '../src/lib/metricas.js';
 import type { Api } from '../src/bot/comandos.js';
 import type { ApiConsultas } from '../src/bot/navegacion.js';
+import type { ApiEscritura } from '../src/bot/escritura.js';
 import type {
   Aforo, Busqueda, EntradaBitacora, Estacion, EstadoMotor, EventoAlarma, EventoEstacion, MedicionManual, Panel, ResumenAlarmas, ResumenEstacion, Resultado, Saldo, Turno, Yo,
 } from '../src/api/cliente.js';
@@ -52,12 +53,13 @@ export const EVENTOS_ALARMA: EventoAlarma[] = [
   { id: 2, estado: 'acknowledged', severidad: 'media', disparado_en: hace(7200), regla_nombre: 'Caudal bajo', estacion_nombre: 'Pozo 1', reconocido_por_nombre: 'Ana Pérez' },
 ];
 
-export interface ApiFalsa extends Api, ApiConsultas {
+export interface ApiFalsa extends Api, ApiConsultas, ApiEscritura {
   llamadas: Array<{ metodo: string; args: unknown[] }>;
   respuestas: {
     vincular: Resultado<{ ok: true; nombre: string }>; yo: Resultado<Yo>; desvincular: Resultado<null>;
     panel: Resultado<Panel>; buscar: Resultado<Busqueda>; estacion: Resultado<Estacion>; resumenEstacion: Resultado<ResumenEstacion>; eventosEstacion: Resultado<EventoEstacion[]>;
     alarmasResumen: Resultado<ResumenAlarmas>; alarmasEventos: Resultado<EventoAlarma[]>; estadoMotor: Resultado<EstadoMotor>; saldoDerechos: Resultado<Saldo>;
+    reconocer: Resultado<EventoAlarma>; resolver: Resultado<EventoAlarma>; crearBitacora: Resultado<{ id: number }>; crearMedicion: Resultado<{ id: number }>; crearAforo: Resultado<{ id: number }>;
     bitacora: Resultado<EntradaBitacora[]>; mediciones: Resultado<MedicionManual[]>; aforos: Resultado<Aforo[]>; turnos: Resultado<Turno[]>;
   };
   antesDeYo?: () => Promise<void>;
@@ -68,8 +70,9 @@ export function apiFalsa(): ApiFalsa {
   a.llamadas = [];
   a.respuestas = {
     vincular: ok({ ok: true, nombre: 'Ana' }),
-    yo: ok({ usuario: { id: 5, nombre: 'Ana' }, proyectos: [{ id: 1, nombre: 'Pozos Norte', organizacion: 'Junta Norte', rol: 'operador', timezone: 'America/Santiago', modo: 'casub' }] }),
+    yo: ok({ usuario: { id: 5, nombre: 'Ana' }, vinculo: '10', proyectos: [{ id: 1, nombre: 'Pozos Norte', organizacion: 'Junta Norte', rol: 'operador', timezone: 'America/Santiago', modo: 'casub' }] }),
     desvincular: ok(null),
+    reconocer: ok(EVENTOS_ALARMA[0]), resolver: ok(EVENTOS_ALARMA[1]), crearBitacora: ok({ id: 9 }), crearMedicion: ok({ id: 9 }), crearAforo: ok({ id: 9 }),
     panel: ok(PANEL), buscar: ok({ q: 'pozo', estaciones: [{ id: 1, nombre: 'Pozo 1', activo_nombre: 'Pozo 1' }, { id: 2, nombre: 'Pozo 2', activo_nombre: 'Pozo 2' }], activos: [] }),
     estacion: ok(ESTACION_1), resumenEstacion: ok(RESUMEN_1),
     eventosEstacion: ok([{ id: 1, tipo: 'offline', inicio: hace(86400), fin: hace(43200) }, { id: 2, tipo: 'online', inicio: hace(43200), fin: null }]),

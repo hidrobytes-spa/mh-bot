@@ -22,6 +22,7 @@ export const AYUDA = [
   '/bitacora — últimas entradas de la bitácora',
   '/motor — estado del motor de alarmas',
   '/proyecto — cambiar de proyecto',
+  '/cancelar — cancela lo que estés haciendo (un registro o una confirmación a medias)',
   '/estado — tu cuenta y tus proyectos',
   '/start <código> — vincula este Telegram con tu cuenta',
   '/desvincular — desvincula este Telegram',
@@ -53,12 +54,21 @@ function listarProyectos(yo: Yo): string {
   return [`Proyectos (${yo.proyectos.length}):`, ...filas, ...(yo.proyectos.length > 10 ? [`… y ${yo.proyectos.length - 10} más`] : [])].join('\n');
 }
 
-const COMANDOS = ['start', 'ayuda', 'help', 'estado', 'desvincular', 'menu', 'menú', 'inicio', 'proyecto', 'proyectos', 'panel', 'alarmas', 'derechos', 'bitacora', 'bitácora', 'motor', 'buscar'];
+const COMANDOS = ['start', 'ayuda', 'help', 'estado', 'desvincular', 'menu', 'menú', 'inicio', 'proyecto', 'proyectos', 'panel', 'alarmas', 'derechos', 'bitacora', 'bitácora', 'motor', 'buscar', 'cancelar'];
 
 export async function responder(m: Mensaje, api: Api, nav?: Navegador): Promise<Vista> {
   const telegramId = String(m.from!.id);
   const cmd = interpretar(m.text ?? '');
-  if (!cmd) { metricas.inc('texto_libre'); return { texto: 'Por ahora solo entiendo comandos y botones. Escribe /menu para empezar o /ayuda para ver los comandos.' }; }
+  if (!cmd) {
+    // Con una acción a medias (comentario, título, valor…) el texto es la respuesta a lo que se pidió.
+    const dialogo = nav?.texto(telegramId, m.text ?? '');
+    if (dialogo) { metricas.inc('texto_dialogo'); return dialogo; }
+    metricas.inc('texto_libre');
+    return { texto: 'Por ahora solo entiendo comandos y botones. Escribe /menu para empezar o /ayuda para ver los comandos.' };
+  }
+  // Cualquier comando abandona lo que estuviera a medias (así un comando nunca queda «tragado» como respuesta de un diálogo).
+  const abandonada = nav?.cancelarTodo(telegramId) ?? false;
+  if (cmd.comando === 'cancelar') { metricas.inc('comando_cancelar'); return { texto: abandonada ? 'Cancelado: no se hizo ningún cambio.' : 'No hay nada en curso que cancelar.' }; }
   metricas.inc(`comando_${COMANDOS.includes(cmd.comando) ? cmd.comando.normalize('NFD').replace(/[̀-ͯ]/g, '') : 'desconocido'}`);
 
   switch (cmd.comando) {

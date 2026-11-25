@@ -11,6 +11,13 @@ import { bytes, MAX_BYTES_DATOS } from '../telegram/tipos.js';
  *   gh:<p>              gestión hídrica             sd:<p>              saldo de derechos
  *   me:<p>              mediciones                  af:<p>:<e>          aforos (e = 0: todas)     tu:<p>   turnos
  *   bi:<p>:<e>          bitácora (e = 0: todas)     mo:<p>              estado del motor de alarmas
+ *
+ * Fase 5 (acciones; solo con la escritura habilitada, y siempre con confirmación):
+ *   av:<p>:<ev>         una alarma abierta (con sus acciones)      ak:<p>:<ev>   pide confirmar el reconocimiento     as:<p>:<ev>   pide el comentario para resolver
+ *   rg:<p>:<e>          registrar algo en una estación             rb:<p>:<e>:<t> nueva entrada de bitácora (t = m mantención · c calibración · i incidencia · s soporte)
+ *   rm:<p>:<e>          registrar una medición de terreno          ra:<p>:<e>    registrar un aforo
+ *   cf:<id>  cx:<id>    confirmar / cancelar una acción pendiente (id corto y aleatorio, de un solo uso)
+ * No hay acciones de edición ni de eliminación: no existen en esta lista.
  */
 export type Accion =
   | { a: 'm'; pid: number } | { a: 'pr' } | { a: 'pa'; pid: number }
@@ -18,7 +25,14 @@ export type Accion =
   | { a: 'f'; pid: number; eid: number } | { a: 'ex'; pid: number; eid: number } | { a: 'co'; pid: number; eid: number }
   | { a: 'al'; pid: number; estado: 'a' | 'r'; eid: number }
   | { a: 'gh'; pid: number } | { a: 'sd'; pid: number } | { a: 'me'; pid: number } | { a: 'af'; pid: number; eid: number } | { a: 'tu'; pid: number }
-  | { a: 'bi'; pid: number; eid: number } | { a: 'mo'; pid: number };
+  | { a: 'bi'; pid: number; eid: number } | { a: 'mo'; pid: number }
+  | { a: 'av'; pid: number; evid: number } | { a: 'ak'; pid: number; evid: number } | { a: 'as'; pid: number; evid: number }
+  | { a: 'rg'; pid: number; eid: number } | { a: 'rb'; pid: number; eid: number; tipo: TipoBitacora } | { a: 'rm'; pid: number; eid: number } | { a: 'ra'; pid: number; eid: number }
+  | { a: 'cf'; id: string } | { a: 'cx'; id: string };
+
+export type TipoBitacora = 'mantencion' | 'calibracion' | 'incidencia' | 'soporte';
+const TIPO_CORTO: Record<string, TipoBitacora> = { m: 'mantencion', c: 'calibracion', i: 'incidencia', s: 'soporte' };
+const CORTO_DE_TIPO: Record<TipoBitacora, string> = { mantencion: 'm', calibracion: 'c', incidencia: 'i', soporte: 's' };
 
 const N = '(\\d{1,9})';
 const PATRONES: Array<[RegExp, (m: RegExpExecArray) => Accion]> = [
@@ -37,6 +51,14 @@ const PATRONES: Array<[RegExp, (m: RegExpExecArray) => Accion]> = [
   [new RegExp(`^tu:${N}$`), (m) => ({ a: 'tu', pid: +m[1] })],
   [new RegExp(`^bi:${N}:${N}$`), (m) => ({ a: 'bi', pid: +m[1], eid: +m[2] })],
   [new RegExp(`^mo:${N}$`), (m) => ({ a: 'mo', pid: +m[1] })],
+  [new RegExp(`^av:${N}:${N}$`), (m) => ({ a: 'av', pid: +m[1], evid: +m[2] })],
+  [new RegExp(`^ak:${N}:${N}$`), (m) => ({ a: 'ak', pid: +m[1], evid: +m[2] })],
+  [new RegExp(`^as:${N}:${N}$`), (m) => ({ a: 'as', pid: +m[1], evid: +m[2] })],
+  [new RegExp(`^rg:${N}:${N}$`), (m) => ({ a: 'rg', pid: +m[1], eid: +m[2] })],
+  [new RegExp(`^rb:${N}:${N}:([mcis])$`), (m) => ({ a: 'rb', pid: +m[1], eid: +m[2], tipo: TIPO_CORTO[m[3]] })],
+  [new RegExp(`^rm:${N}:${N}$`), (m) => ({ a: 'rm', pid: +m[1], eid: +m[2] })],
+  [new RegExp(`^ra:${N}:${N}$`), (m) => ({ a: 'ra', pid: +m[1], eid: +m[2] })],
+  [/^(cf|cx):([A-Za-z0-9]{1,16})$/, (m) => ({ a: m[1] as 'cf' | 'cx', id: m[2] })],
 ];
 
 /** Lo que llega en un botón, validado. Cualquier cosa que no sea exactamente una de las formas de arriba → null (nunca se interpreta ni se reenvía). */
@@ -53,7 +75,10 @@ export function datos(x: Accion): string {
       case 'pr': return 'pr';
       case 'el': return `el:${x.pid}:${x.filtro}:${x.pag}`;
       case 'al': return `al:${x.pid}:${x.estado}:${x.eid}`;
-      case 'f': case 'ex': case 'co': case 'af': case 'bi': return `${x.a}:${x.pid}:${x.eid}`;
+      case 'f': case 'ex': case 'co': case 'af': case 'bi': case 'rg': case 'rm': case 'ra': return `${x.a}:${x.pid}:${x.eid}`;
+      case 'av': case 'ak': case 'as': return `${x.a}:${x.pid}:${x.evid}`;
+      case 'rb': return `rb:${x.pid}:${x.eid}:${CORTO_DE_TIPO[x.tipo]}`;
+      case 'cf': case 'cx': return `${x.a}:${x.id}`;
       default: return `${x.a}:${x.pid}`;
     }
   })();

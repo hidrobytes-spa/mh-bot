@@ -3,7 +3,7 @@ import type {
   ProyectoDeUsuario, ResumenAlarmas, ResumenEstacion, Resultado, Saldo, Turno,
 } from '../api/cliente.js';
 import type { Teclado } from '../telegram/tipos.js';
-import { acotar, duracion, fecha, fechaHora, frecuencia, fechaHoraCorta, hace, hoyEnZona, limpiar, num, valorConUnidad, etiquetaVariable, type DefVariable } from './formato.js';
+import { acotar, duracion, fecha, fechaHora, frecuencia, fechaHoraCorta, hace, hoyEnZona, limpiar, num, numExacto, valorConUnidad, etiquetaVariable, type DefVariable } from './formato.js';
 import { datos as d } from './acciones.js';
 
 /** Lo que se muestra: texto plano y, si corresponde, botones. Todo se arma con datos que entregó mh-api; el bot no calcula permisos ni decide nada de negocio. */
@@ -13,6 +13,8 @@ export interface Ctx {
   pid: number; proyecto: string; tz: string; ahora: number;
   /** URL pública de la web (solo https): permite el botón «Abrir en la web». */
   appUrl?: string;
+  /** Hay acciones (reconocer, resolver, registrar): la escritura está habilitada en el bot y el rol del usuario no es de solo lectura. mh-api igual lo valida en cada acción. */
+  escribe?: boolean;
 }
 
 const POR_PAGINA = 8;
@@ -161,6 +163,7 @@ export function vistaFicha(c: Ctx, e: Estacion): Vista {
     teclado: [
       [boton('💧 Extracción', d({ a: 'ex', pid: c.pid, eid: e.id })), boton('🔔 Alarmas', d({ a: 'al', pid: c.pid, estado: 'a', eid: e.id }))],
       [boton('📶 Conexión', d({ a: 'co', pid: c.pid, eid: e.id })), boton('📝 Bitácora', d({ a: 'bi', pid: c.pid, eid: e.id }))],
+      ...(c.escribe ? [[boton('➕ Registrar', d({ a: 'rg', pid: c.pid, eid: e.id }))]] : []),
       ...(web(c, `/estaciones/${e.id}`).length ? [web(c, `/estaciones/${e.id}`)] : []),
       [boton('‹ Estaciones', d({ a: 'el', pid: c.pid, filtro: 't', pag: 0 })), menu(c.pid)],
     ],
@@ -211,12 +214,34 @@ export function vistaAlarmas(c: Ctx, eventos: EventoAlarma[], o: { estado: 'a' |
     else if (eventos.length === FILAS) lineas.push('', `Mostrando las ${FILAS} más recientes.`);
   }
   if (abiertas && o.resumen && !o.eid) lineas.push('', `${o.resumen.sin_reconocer} sin reconocer · ${o.resumen.disparos_24h} disparos en 24 h`);
+  // Con la escritura habilitada (y rol que no sea de solo lectura) cada alarma abierta lleva su botón: reconocer si está sin reconocer, resolver si ya fue reconocida.
+  const gestionar = abiertas && c.escribe
+    ? eventos.slice(0, FILAS).map((ev) => [boton(`${ev.estado === 'acknowledged' ? '✍️ Resolver' : '👁 Reconocer'}: ${limpiar(ev.regla_nombre ?? 'Alarma', 28)}`, d({ a: 'av', pid: c.pid, evid: Number(ev.id) }))])
+    : [];
   return {
     texto: lineas.join('\n'),
     teclado: [
+      ...gestionar,
       [boton(abiertas ? 'Ver resueltas' : 'Ver abiertas', d({ a: 'al', pid: c.pid, estado: abiertas ? 'r' : 'a', eid: o.eid }))],
       ...(web(c, '/alarmas').length ? [web(c, '/alarmas')] : []),
       [...(o.eid ? [boton('‹ Estación', d({ a: 'f', pid: c.pid, eid: o.eid }))] : []), menu(c.pid)],
+    ],
+  };
+}
+
+/** Una alarma abierta con lo que se puede hacer: reconocer (si está sin reconocer) o resolver (solo después de reconocida). */
+export function vistaAlarma(c: Ctx, ev: EventoAlarma, volver: number): Vista {
+  const reconocida = ev.estado === 'acknowledged';
+  const lineas = [encabezado(c, '🔔 Alarma'), '', `${SEVERIDAD[ev.severidad] ?? limpiar(ev.severidad, 12).toUpperCase()} · ${limpiar(ev.regla_nombre ?? 'Alarma', 60)}`];
+  if (ev.estacion_nombre) lineas.push(`Estación: ${limpiar(ev.estacion_nombre, 40)}`);
+  lineas.push(`Disparada ${fechaHoraCorta(ev.disparado_en, c.tz)}`);
+  lineas.push(reconocida ? `Reconocida${ev.reconocido_por_nombre ? ` por ${limpiar(ev.reconocido_por_nombre, 30)}` : ''}${ev.reconocido_en ? ` ${fechaHoraCorta(ev.reconocido_en, c.tz)}` : ''}` : 'Sin reconocer.');
+  const evid = Number(ev.id);
+  return {
+    texto: lineas.join('\n'),
+    teclado: [
+      ...(c.escribe ? [[reconocida ? boton('✍️ Resolver (con comentario)', d({ a: 'as', pid: c.pid, evid })) : boton('👁 Reconocer', d({ a: 'ak', pid: c.pid, evid }))]] : []),
+      [boton('‹ Alarmas', d({ a: 'al', pid: c.pid, estado: 'a', eid: volver })), menu(c.pid)],
     ],
   };
 }
@@ -263,14 +288,14 @@ export function vistaSaldo(c: Ctx, s: Saldo): Vista {
 export function vistaMediciones(c: Ctx, filas: MedicionManual[]): Vista {
   const lineas = [encabezado(c, '📏 Mediciones de terreno recientes'), ''];
   if (!filas.length) lineas.push('Sin mediciones registradas.');
-  for (const m of filas.slice(0, FILAS)) lineas.push(`• ${fechaHoraCorta(m.fecha, c.tz)} · ${limpiar(m.activo_nombre, 30)}\n  ${limpiar(m.variable_nombre, 40)}: ${num(m.valor, 2)}${m.unidad ? ` ${m.unidad === 'm3' ? 'm³' : m.unidad}` : ''}`);
+  for (const m of filas.slice(0, FILAS)) lineas.push(`• ${fechaHoraCorta(m.fecha, c.tz)} · ${limpiar(m.activo_nombre, 30)}\n  ${limpiar(m.variable_nombre, 40)}: ${numExacto(m.valor)}${m.unidad ? ` ${m.unidad === 'm3' ? 'm³' : m.unidad}` : ''}`);
   return { texto: lineas.join('\n'), teclado: [[boton('‹ Gestión hídrica', d({ a: 'gh', pid: c.pid })), menu(c.pid)]] };
 }
 
 export function vistaAforos(c: Ctx, filas: Aforo[], o: { eid: number; estacion?: string }): Vista {
   const lineas = [encabezado(c, `🌊 Aforos recientes${o.estacion ? ` · ${limpiar(o.estacion, 40)}` : ''}`), ''];
   if (!filas.length) lineas.push('Sin aforos registrados.');
-  for (const a of filas.slice(0, FILAS)) lineas.push(`• ${fechaHoraCorta(a.fecha, c.tz)}${o.eid ? '' : a.estacion_nombre ? ` · ${limpiar(a.estacion_nombre, 30)}` : ''}\n  Caudal ${num(a.caudal_ls, 1)} L/s${a.nivel_m != null ? ` · nivel ${num(a.nivel_m, 2)} m` : ''}${a.metodo ? ` · ${limpiar(a.metodo, 30)}` : ''}`);
+  for (const a of filas.slice(0, FILAS)) lineas.push(`• ${fechaHoraCorta(a.fecha, c.tz)}${o.eid ? '' : a.estacion_nombre ? ` · ${limpiar(a.estacion_nombre, 30)}` : ''}\n  Caudal ${numExacto(a.caudal_ls)} L/s${a.nivel_m != null ? ` · nivel ${numExacto(a.nivel_m)} m` : ''}${a.metodo ? ` · ${limpiar(a.metodo, 30)}` : ''}`);
   return { texto: lineas.join('\n'), teclado: [[boton(o.eid ? '‹ Estación' : '‹ Gestión hídrica', o.eid ? d({ a: 'f', pid: c.pid, eid: o.eid }) : d({ a: 'gh', pid: c.pid })), menu(c.pid)]] };
 }
 

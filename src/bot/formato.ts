@@ -9,6 +9,15 @@ export function num(v: number | null | undefined, decimales = 0): string {
   return new Intl.NumberFormat('es-CL', { minimumFractionDigits: decimales, maximumFractionDigits: decimales }).format(v);
 }
 
+/**
+ * El número tal cual es: todos sus decimales, ni uno más ni uno menos (sin completar con ceros y sin recortar), con coma decimal (es-CL).
+ * 15,2 → «15,2»; 22,45 → «22,45»; 15,234 → «15,234»; 0,0001 → «0,0001». Es lo que se confirma, se envía y se guarda, y lo que muestran las listas de mediciones y aforos.
+ */
+export function numExacto(v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  return new Intl.NumberFormat('es-CL', { minimumFractionDigits: 0, maximumFractionDigits: 20 }).format(v);
+}
+
 /** Zona válida o la de Chile continental (una zona mal escrita en la base no puede tumbar la respuesta). */
 export function zonaValida(tz: string | null | undefined): string {
   try { if (tz) { new Intl.DateTimeFormat('es-CL', { timeZone: tz }); return tz; } } catch { /* zona inválida */ }

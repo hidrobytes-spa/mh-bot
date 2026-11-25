@@ -4,7 +4,7 @@ export type Resultado<T> = { ok: true; data: T } | { ok: false; status: number; 
 
 // ---------------------------------------------------------------------------------------------------- lo que devuelve mh-api (solo los campos que se usan)
 export interface ProyectoDeUsuario { id: number; nombre: string; organizacion?: string; modo?: string; timezone?: string; rol: string }
-export interface Yo { usuario: { id: number; nombre: string }; proyectos: ProyectoDeUsuario[] }
+export interface Yo { usuario: { id: number; nombre: string }; /** id del vínculo vigente (cambia en cada desvinculación y revinculación) */ vinculo?: string | null; proyectos: ProyectoDeUsuario[] }
 
 export interface EstacionEstado {
   id: number; nombre: string; activo_nombre?: string | null; ultimo_ts: string | null; ultimos_valores?: Record<string, number> | null; online: boolean | null;
@@ -56,7 +56,8 @@ const qs = (o: Record<string, string | number | undefined>): string => {
  * Único camino del bot hacia la plataforma: HTTP contra mh-api. No hay base de datos aquí.
  * Cada llamada en nombre de un usuario lleva `x-mh-actor: telegram:<id>`; mh-api resuelve quién es, qué puede ver y si la ruta está permitida.
  * El bot NUNCA envía usuarios, roles ni proyectos como identidad: solo el id de Telegram que le dio Telegram.
- * En esta fase solo CONSULTA: todo lo que pide es un GET de la lista blanca de mh-api (services/botRutas.ts); no hay PUT, PATCH ni DELETE.
+ * Consulta con GET y, con la escritura habilitada, CREA registros con POST (reconocer/resolver alarmas, bitácora, medición, aforo): todo de la lista blanca de
+ * mh-api (services/botRutas.ts). No existe ningún PUT, PATCH ni DELETE: el asistente no edita ni elimina nada.
  */
 export class ClienteApi {
   private readonly url: string;
@@ -122,4 +123,18 @@ export class ClienteApi {
   mediciones(t: string, pid: number) { return this.leer<MedicionManual[]>(t, `${this.p(pid)}/mediciones`); }
   aforos(t: string, pid: number, estacion?: number) { return this.leer<Aforo[]>(t, `${this.p(pid)}/aforos${qs({ estacion: estacion === undefined ? undefined : entero(estacion, 'estación') })}`); }
   turnos(t: string, pid: number) { return this.leer<Turno[]>(t, `${this.p(pid)}/turnos`); }
+
+  // ---- acciones con confirmación (fase 5): solo POST de creación o de cambio de estado de una alarma. mh-api exige BOT_ESCRITURA=true y los permisos del usuario.
+  private escribir<T>(t: string, ruta: string, cuerpo: unknown): Promise<Resultado<T>> { return this.llamar<T>('POST', ruta, { actor: t, cuerpo }); }
+  reconocer(t: string, pid: number, evid: number) { return this.escribir<EventoAlarma>(t, `${this.p(pid)}/alarmas/eventos/${entero(evid, 'evento')}/reconocer`, {}); }
+  resolver(t: string, pid: number, evid: number, comentario: string) { return this.escribir<EventoAlarma>(t, `${this.p(pid)}/alarmas/eventos/${entero(evid, 'evento')}/resolver`, { comentario }); }
+  crearBitacora(t: string, pid: number, d: { estacion_id: number; tipo: 'mantencion' | 'calibracion' | 'incidencia' | 'soporte'; titulo: string; descripcion?: string }) {
+    return this.escribir<{ id: number | string }>(t, `${this.p(pid)}/bitacora`, { estacion_id: entero(d.estacion_id, 'estación'), tipo: d.tipo, titulo: d.titulo, ...(d.descripcion ? { descripcion: d.descripcion } : {}), visibilidad: 'publica' });
+  }
+  crearMedicion(t: string, pid: number, d: { activo_id: number; variable: string; fecha: string; valor: number }) {
+    return this.escribir<{ id: number | string }>(t, `${this.p(pid)}/mediciones`, { activo_id: entero(d.activo_id, 'activo'), variable: d.variable, fecha: d.fecha, valor: d.valor });
+  }
+  crearAforo(t: string, pid: number, d: { estacion_id: number; fecha: string; caudal_ls: number; nivel_m?: number }) {
+    return this.escribir<{ id: number | string }>(t, `${this.p(pid)}/aforos`, { estacion_id: entero(d.estacion_id, 'estación'), fecha: d.fecha, caudal_ls: d.caudal_ls, ...(d.nivel_m !== undefined ? { nivel_m: d.nivel_m } : {}) });
+  }
 }

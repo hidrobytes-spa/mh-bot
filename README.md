@@ -8,12 +8,12 @@ Telegram ─ long-polling ─▶ mh-bot ─ HTTP + token propio ─▶ mh-api �
 mh-process ── sendMessage (alarmas, sin cambios) ──▶ Telegram
 ```
 
-**Estado: fase 4 (consultas de solo lectura).** Vinculación, cuenta y consultas por menús y botones. **No modifica nada**: las acciones con confirmación (fase 5) y el asistente de lenguaje libre (fase 6) vienen después. Plan completo: `../plan-asistente-telegram/PLAN_ASISTENTE_TELEGRAM.md`.
+**Estado: fase 5 (acciones con confirmación).** Vinculación, cuenta, consultas por menús y botones y, **solo con `BOT_ESCRITURA=true`**, reconocer/resolver alarmas y crear bitácora, mediciones y aforos, siempre con confirmación. **Nunca edita ni elimina nada.** El asistente de lenguaje libre (fase 6) viene después. Plan completo: `../plan-asistente-telegram/PLAN_ASISTENTE_TELEGRAM.md`.
 
 ## Reglas que el código hace cumplir
 
 - **Apagado por defecto.** Con `BOT_HABILITADO=false` solo responde `/health`: no crea ningún cliente ni abre ninguna conexión (ni a Telegram ni a `mh-api`), aunque haya tokens cargados.
-- **Sin base de datos.** Sin `pg`, `DATABASE_URL`, Redis ni `mh-shared`; una prueba lo verifica. Solo llama a `mh-api`: sus tres rutas de cuenta (`POST /bot/vincular`, `GET /bot/yo`, `POST /bot/desvincular`) y `GET` de consulta de la lista blanca de la API (`mh-api/src/services/botRutas.ts`); nunca PUT, PATCH ni DELETE, y ninguna vista ofrece reconocer, resolver, editar, eliminar ni crear. Cada consulta queda en la auditoría de la API (`origen = telegram`).
+- **Sin base de datos.** Sin `pg`, `DATABASE_URL`, Redis ni `mh-shared`; una prueba lo verifica. Solo llama a `mh-api`: sus tres rutas de cuenta (`POST /bot/vincular`, `GET /bot/yo`, `POST /bot/desvincular`) y `GET` de consulta de la lista blanca de la API (`mh-api/src/services/botRutas.ts`); nunca PUT, PATCH ni DELETE: **no existe ninguna forma de editar ni eliminar**. Con `BOT_ESCRITURA=false` (lo normal) ninguna vista ofrece acciones. Con `BOT_ESCRITURA=true` solo **crea** (reconocer, resolver con comentario, bitácora, medición, aforo), siempre tras una confirmación de un solo uso (ligada a la cuenta y al vínculo de Telegram con los que se pidió; los valores se capturan con las mismas reglas que el formulario web (un único separador decimal, «,» o «.»; el nivel del aforo hasta 3 decimales; el caudal sin negativos) y se confirman, envían y guardan exactamente como se escribieron, sin redondear ni agregar ceros), con los permisos y restricciones del usuario que valida `mh-api`, y marcado «vía Telegram». Cada consulta y cada acción queda en la auditoría de la API (`origen = telegram`).
 - **Solo chats privados** de personas: se ignoran grupos, canales y otros bots. El usuario sale SIEMPRE del `from.id` que entrega Telegram; nada del texto cambia la identidad.
 - **Un mensaje, una vez.** Cada `update_id` se procesa una sola vez; el apagado es ordenado (termina el mensaje en curso y confirma lo procesado ante Telegram), así un reinicio no lo reprocesa.
 - **Límite de uso** por usuario (`BOT_LIMITE_POR_MIN`, 30 por defecto). Reintentos con espera creciente ante fallos de Telegram (respeta `retry_after`); `/health` pasa a `503` tras 3 fallos seguidos.
@@ -29,6 +29,7 @@ mh-process ── sendMessage (alarmas, sin cambios) ──▶ Telegram
 | `/buscar <texto>` | Busca estaciones por nombre y las ofrece como botones |
 | `/panel` · `/alarmas` · `/derechos` · `/bitacora` · `/motor` | Atajos a esas consultas en el proyecto elegido |
 | `/proyecto` | Cambiar de proyecto |
+| `/cancelar` | Cancela un registro o una confirmación a medias |
 | `/estado` | Muestra la cuenta vinculada y sus proyectos con el rol |
 | `/desvincular` | Desvincula este Telegram |
 | `/ayuda` | Lista los comandos |
@@ -44,6 +45,7 @@ Estado general, estaciones (🟢 en línea · 🟡 sin datos · ⚪ nunca transm
 | Variable | Por defecto | Para qué |
 |---|---|---|
 | `BOT_HABILITADO` | `false` | Interruptor general (debe coincidir con el de `mh-api`) |
+| `BOT_ESCRITURA` | `false` | Acciones con confirmación (reconocer/resolver, bitácora, medición, aforo). Debe coincidir con el de `mh-api`, que es quien lo impone |
 | `TELEGRAM_BOT_TOKEN` | — | Token de BotFather (obligatorio si está habilitado) |
 | `BOT_SERVICE_TOKEN` | — | Token propio del bot ante `mh-api` (≥ 24 caracteres, distinto de `SERVICE_TOKEN`) |
 | `API_URL` | `http://mh-api:3000/api/v1` | `mh-api` con su prefijo de versión |
@@ -66,4 +68,4 @@ Las pruebas incluyen el cliente HTTP real de Telegram contra el servidor falso (
 
 ## Despliegue
 
-Imagen `ghcr.io/<owner>/mh-bot:main` (CI en `.github/workflows/ci.yml`), perfil `bot` en `../mh-infra/docker-compose.yml` y sección 2.7b de `../mh-infra/EASYPANEL.md`. Sin puertos publicados y sin dominio. Requiere la migración 025 de `mh-infra` y `mh-api` ≥ 0.10.0 con `BOT_HABILITADO=true`.
+Imagen `ghcr.io/<owner>/mh-bot:main` (CI en `.github/workflows/ci.yml`), perfil `bot` en `../mh-infra/docker-compose.yml` y sección 2.7b de `../mh-infra/EASYPANEL.md`. Sin puertos publicados y sin dominio. Requiere la migración 025 de `mh-infra` y `mh-api` ≥ 0.13.0 con `BOT_HABILITADO=true` (y `BOT_ESCRITURA=true` solo para habilitar las acciones).

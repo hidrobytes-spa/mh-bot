@@ -10,6 +10,11 @@ const Esquema = z.object({
 
   /** Interruptor general. Apagado: solo /health, ninguna conexión saliente. */
   BOT_HABILITADO: z.preprocess(vacioEsAusente, z.enum(['true', 'false']).default('false')).transform((v) => v === 'true'),
+  /**
+   * Acciones desde el chat (reconocer/resolver alarmas, crear bitácora, medición y aforo), siempre con confirmación. Apagado por defecto: sin esto el bot solo consulta.
+   * Debe coincidir con BOT_ESCRITURA de mh-api, que es quien realmente lo impone (sin él responde 403 aunque este valor esté encendido).
+   */
+  BOT_ESCRITURA: z.preprocess(vacioEsAusente, z.enum(['true', 'false']).default('false')).transform((v) => v === 'true'),
   /** Token de BotFather («123456:ABC…»). Es el mismo bot que envía las alarmas desde mh-process. */
   TELEGRAM_BOT_TOKEN: z.preprocess(vacioEsAusente, z.string().regex(/^\d{5,}:[A-Za-z0-9_-]{20,}$/, 'no tiene la forma de un token de BotFather').optional()),
   TELEGRAM_API_URL: z.preprocess(vacioEsAusente, z.string().url().default('https://api.telegram.org')),

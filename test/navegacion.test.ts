@@ -213,8 +213,8 @@ test('bitácora, mediciones, aforos y turnos: últimos registros con fecha local
   assert.ok(b.texto.includes('• 25-11 09:00 · Mantención · Pozo 1\n  Cambio de sensor *x* (cerrada)'), b.texto);
   assert.deepEqual(api.llamadas.find((l) => l.metodo === 'bitacora')!.args[2], { estacion: undefined, limite: 7 });
   await nav.boton('bi:1:1', T); assert.deepEqual(api.llamadas.filter((l) => l.metodo === 'bitacora').at(-1)!.args[2], { estacion: 1, limite: 7 });
-  assert.ok((await nav.boton('me:1', T)).texto.includes('• 25-11 15:00 · Pozo 1\n  Nivel estático: 15,20 m'));
-  assert.ok((await nav.boton('af:1:0', T)).texto.includes('Caudal 22,5 L/s · nivel 0,50 m · molinete'));
+  assert.ok((await nav.boton('me:1', T)).texto.includes('• 25-11 15:00 · Pozo 1\n  Nivel estático: 15,2 m'));
+  assert.ok((await nav.boton('af:1:0', T)).texto.includes('Caudal 22,456 L/s · nivel 0,5 m · molinete'));
   const t = await nav.boton('tu:1', T); assert.ok(t.texto.includes('• Compuerta A · en curso') && t.texto.includes('asignado 30,0 L/s'), t.texto);
   api.respuestas.bitacora = { ok: true, data: [] }; assert.ok((await nav.boton('bi:1:0', T)).texto.includes('Sin entradas registradas.'));
 });

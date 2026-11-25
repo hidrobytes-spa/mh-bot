@@ -3,16 +3,25 @@ import { metricas } from '../lib/metricas.js';
 import { interpretarAccion, type Accion } from './acciones.js';
 import {
   final, periodoDelAnio, SIN_VINCULO, vistaAforos, vistaAlarmas, vistaBitacora, vistaBusqueda, vistaConexion, vistaError, vistaEstaciones, vistaExtraccion, vistaFicha,
-  vistaGestion, vistaMediciones, vistaMenu, vistaMotor, vistaPanel, vistaProyectos, vistaSaldo, vistaTurnos, type Ctx, type Vista,
+  vistaAlarma, vistaGestion, vistaMediciones, vistaMenu, vistaMotor, vistaPanel, vistaProyectos, vistaSaldo, vistaTurnos, type Ctx, type Vista,
 } from './vistas.js';
 import { zonaValida } from './formato.js';
+import { Escritura, type ApiEscritura, type VariableMedicion } from './escritura.js';
+import type { EventoAlarma } from '../api/cliente.js';
 
 
 /** Las consultas que usa la navegación: todas son GET de la lista blanca de mh-api (ver ClienteApi). */
 export type ApiConsultas = Pick<ClienteApi, 'yo' | 'panel' | 'buscar' | 'estacion' | 'resumenEstacion' | 'eventosEstacion' | 'alarmasResumen' | 'alarmasEventos' | 'estadoMotor'
   | 'saldoDerechos' | 'bitacora' | 'mediciones' | 'aforos' | 'turnos'>;
 
-export interface OpcionesNavegador { api: ApiConsultas; ahora?: () => number; /** URL https de la web, para el botón «Abrir en la web» */ appUrl?: string }
+export interface OpcionesNavegador {
+  api: ApiConsultas;
+  /** Acciones con confirmación (fase 5). Sin esto el bot solo consulta: ninguna vista ofrece botones de acción. Se pasa solo con BOT_ESCRITURA=true. */
+  escritura?: ApiEscritura;
+  ahora?: () => number;
+  /** URL https de la web, para el botón «Abrir en la web» */
+  appUrl?: string;
+}
 
 const TTL_ACTIVO_MS = 12 * 3_600_000;
 const TTL_YO_MS = 60_000;
@@ -34,16 +43,28 @@ export class Navegador {
   private readonly ahora: () => number;
   private readonly api: ApiConsultas;
   private readonly appUrl?: string;
+  private readonly esc?: Escritura;
 
   constructor(o: OpcionesNavegador) {
     this.ahora = o.ahora ?? Date.now; this.appUrl = o.appUrl;
+    const w = o.escritura;
+    if (w) {
+      this.esc = new Escritura({
+        ahora: this.ahora, alDesvincular: (t) => { this.cacheYo.delete(t); this.activos.delete(t); },
+        quien: (t) => this.yoFresco(t),
+        api: {   // perezoso, como las consultas: lo que se cambie después en `w` también se respeta
+          reconocer: (...x) => w.reconocer(...x), resolver: (...x) => w.resolver(...x), crearBitacora: (...x) => w.crearBitacora(...x),
+          crearMedicion: (...x) => w.crearMedicion(...x), crearAforo: (...x) => w.crearAforo(...x),
+        },
+      });
+    }
     // Si la plataforma dice que este Telegram ya no está vinculado (el usuario lo desvinculó desde la web), se olvida la caché de sus proyectos: la siguiente consulta
     // vuelve a preguntar y no sigue mostrando un menú que ya no corresponde.
     const a = o.api;
     // Cada método se busca en `a` al LLAMARLO (no al construir): así lo que se cambie después en `a` también se respeta.
     const olvidar = <K extends Exclude<keyof ApiConsultas, 'yo'>>(k: K) => async (t: string, ...x: unknown[]) => {
       const r = await (a[k] as unknown as (t: string, ...x: unknown[]) => Promise<Resultado<unknown>>)(t, ...x);
-      if (esSinVinculo(r)) { this.cacheYo.delete(t); this.activos.delete(t); }
+      if (esSinVinculo(r)) { this.cacheYo.delete(t); this.activos.delete(t); this.esc?.cancelarTodo(t); }
       return r;
     };
     this.api = {
@@ -53,10 +74,20 @@ export class Navegador {
     } as unknown as ApiConsultas;
   }
 
+  /** Consulta fresca (sin caché): la usa la confirmación de una acción. Mantiene la caché al día. */
+  private async yoFresco(t: string): Promise<Resultado<Yo>> {
+    const r = await this.api.yo(t);
+    if (r.ok) this.cacheYo.set(t, { yo: r.data, hasta: this.ahora() + TTL_YO_MS }); else this.cacheYo.delete(t);
+    return r;
+  }
+
   private async yo(t: string): Promise<Resultado<Yo>> {
     const c = this.cacheYo.get(t);
     if (c && c.hasta > this.ahora()) return { ok: true, data: c.yo };
     const r = await this.api.yo(t);
+    // Otra cuenta o un vínculo nuevo con el mismo Telegram: lo que estuviera a medias (confirmaciones, diálogos) deja de valer.
+    if (c && r.ok && (c.yo.usuario.id !== r.data.usuario.id || (c.yo.vinculo ?? null) !== (r.data.vinculo ?? null))) this.esc?.cancelarTodo(t);
+    if (!r.ok && r.status === 403) this.esc?.cancelarTodo(t);
     if (r.ok) { this.cacheYo.set(t, { yo: r.data, hasta: this.ahora() + TTL_YO_MS }); if (this.cacheYo.size > 5000) this.cacheYo.clear(); }
     else this.cacheYo.delete(t);
     return r;
@@ -67,12 +98,12 @@ export class Navegador {
 
   private elegir(t: string, pid: number): void { this.activos.set(t, { pid, hasta: this.ahora() + TTL_ACTIVO_MS }); if (this.activos.size > 5000) this.activos.clear(); }
 
-  private async contexto(t: string, pid: number): Promise<{ ok: true; c: Ctx; p: ProyectoDeUsuario; varios: boolean } | { ok: false; vista: Vista }> {
+  private async contexto(t: string, pid: number): Promise<{ ok: true; c: Ctx; p: ProyectoDeUsuario; varios: boolean; yo: Yo } | { ok: false; vista: Vista }> {
     const r = await this.yo(t);
     if (!r.ok) return { ok: false, vista: this.errorYo(r) };
     const p = r.data.proyectos.find((x) => x.id === pid);
     if (!p) return { ok: false, vista: { texto: 'No tienes acceso a ese proyecto con tu cuenta.', teclado: [[{ texto: 'Elegir proyecto', datos: 'pr' }]] } };
-    return { ok: true, p, varios: r.data.proyectos.length > 1, c: { pid, proyecto: p.nombre, tz: zonaValida(p.timezone), ahora: this.ahora(), appUrl: this.appUrl } };
+    return { ok: true, p, yo: r.data, varios: r.data.proyectos.length > 1, c: { pid, proyecto: p.nombre, tz: zonaValida(p.timezone), ahora: this.ahora(), appUrl: this.appUrl, escribe: !!this.esc && p.rol !== 'lector' } };
   }
 
   /** Proyecto sobre el que actúa un comando de texto: el único que tiene, o el último que eligió; si hay varios y no eligió, se lo pregunta. */
@@ -85,6 +116,18 @@ export class Navegador {
     const a = this.activos.get(t);
     if (a && a.hasta > this.ahora() && ps.some((p) => p.id === a.pid)) return { pid: a.pid };
     return { vista: { ...vistaProyectos(ps), texto: 'Tienes varios proyectos. Elige uno:' } };
+  }
+
+  // ------------------------------------------------------------------------------------------ diálogos de las acciones (fase 5)
+  /** Texto que no es un comando: si hay una acción a medias (comentario, título, valor…) es la respuesta a lo que se pidió; si no, `null`. */
+  texto(t: string, texto: string): Vista | null { const v = this.esc?.texto(t, texto); return v ? final(v) : null; }
+  /** Abandona lo que esté a medias. Devuelve si había algo. */
+  cancelarTodo(t: string): boolean { return this.esc?.cancelarTodo(t) ?? false; }
+
+  /** Una alarma abierta por su id (la lista blanca de la API no tiene «una sola alarma»: se busca entre las abiertas). */
+  private async eventoAbierto(t: string, pid: number, evid: number): Promise<Resultado<EventoAlarma | undefined>> {
+    const r = await this.api.alarmasEventos(t, pid, { estado: 'abiertos', limite: 50 });
+    return r.ok ? { ok: true, data: r.data.find((e) => Number(e.id) === evid) } : r;
   }
 
   // ------------------------------------------------------------------------------------------ comandos de texto
@@ -137,6 +180,12 @@ export class Navegador {
 
   async accion(a: Accion, t: string): Promise<Vista> {
     metricas.inc(`accion_${a.a}`);
+    // Confirmar / cancelar una acción pendiente: no llevan proyecto (el id corto de un solo uso la identifica y la liga al usuario).
+    if (a.a === 'cf' || a.a === 'cx') {
+      if (!this.esc) return { texto: 'Por ahora el asistente solo consulta: las acciones desde Telegram no están habilitadas.' };
+      return final(a.a === 'cf' ? await this.esc.confirmar(t, a.id) : this.esc.cancelar(t, a.id));
+    }
+    this.esc?.cancelarTodo(t);   // navegar a otra pantalla abandona lo que estuviera a medias
     if (a.a === 'pr') {
       const r = await this.yo(t);
       return r.ok ? final(vistaProyectos(r.data.proyectos)) : this.errorYo(r);
@@ -184,10 +233,48 @@ export class Navegador {
         const [r, nombre] = await Promise.all([this.api.aforos(t, pid, a.eid || undefined), nombreEstacion(a.eid)]);
         return final(r.ok ? vistaAforos(c, r.data, { eid: a.eid, estacion: nombre }) : vistaError(r, pid));
       }
+      case 'av': case 'ak': case 'as': case 'rg': case 'rb': case 'rm': case 'ra': return final(await this.accionEscritura(a, t, { c, p, yo: x.yo }));
       case 'bi': {
         const [r, nombre] = await Promise.all([this.api.bitacora(t, pid, { estacion: a.eid || undefined, limite: 7 }), nombreEstacion(a.eid)]);
         return final(r.ok ? vistaBitacora(c, r.data, { eid: a.eid, estacion: nombre }) : vistaError(r, pid));
       }
+    }
+  }
+
+  /** Acciones que crean registros o cambian el estado de una alarma. Cada una termina en una pantalla de confirmación; aquí no se ejecuta nada. */
+  private async accionEscritura(a: Extract<Accion, { a: 'av' | 'ak' | 'as' | 'rg' | 'rb' | 'rm' | 'ra' }>, t: string, x: { c: Ctx; p: ProyectoDeUsuario; yo: Yo }): Promise<Vista> {
+    const { c, p } = x; const pid = a.pid;
+    const aMenu = [[{ texto: '‹ Menú', datos: `m:${pid}` }]];
+    if (!this.esc) return { texto: 'Por ahora el asistente solo consulta: las acciones desde Telegram no están habilitadas.', teclado: aMenu };
+    if (p.rol === 'lector') return { texto: 'Tu rol en este proyecto es de solo lectura: puedes consultar, pero no reconocer, resolver ni registrar.', teclado: aMenu };
+    const marco = { pid, proyecto: c.proyecto, tz: c.tz, uid: x.yo.usuario.id, vinculo: x.yo.vinculo ?? null };
+
+    if (a.a === 'av' || a.a === 'ak' || a.a === 'as') {
+      const r = await this.eventoAbierto(t, pid, a.evid);
+      if (!r.ok) return vistaError(r, pid);
+      const ev = r.data;
+      if (!ev) return { texto: 'Esa alarma ya no está abierta (otra persona pudo haberla resuelto). No se hizo ningún cambio.', teclado: [[{ texto: '‹ Alarmas', datos: `al:${pid}:a:0` }]] };
+      const volver = `av:${pid}:${a.evid}`;
+      if (a.a === 'av') return vistaAlarma(c, ev, 0);
+      if (a.a === 'ak') {
+        if (ev.estado !== 'triggered') return { texto: 'Esa alarma ya fue reconocida. Si corresponde, puedes resolverla.', teclado: [[{ texto: '‹ Alarma', datos: volver }]] };
+        return this.esc.confirmarReconocer(t, marco, ev, volver);
+      }
+      if (ev.estado !== 'acknowledged') return { texto: 'Primero hay que reconocer la alarma; después se puede resolver.', teclado: [[{ texto: '‹ Alarma', datos: volver }]] };
+      return this.esc.pedirComentarioResolver(t, marco, ev, volver);
+    }
+
+    // Registros en una estación (que sea visible para el usuario lo decide mh-api al consultarla)
+    const e = await this.api.estacion(t, pid, a.eid);
+    if (!e.ok) return vistaError(e, pid);
+    const variable: VariableMedicion = p.modo === 'casub' ? 'nivel_freatico' : 'cloro_residual';
+    switch (a.a) {
+      case 'rg': return this.esc.menuRegistro(marco, a.eid, e.data.nombre, variable, !!e.data.activo_id);
+      case 'rb': return this.esc.pedirTituloBitacora(t, marco, a.eid, e.data.nombre, a.tipo);
+      case 'rm':
+        if (!e.data.activo_id) return { texto: 'Esta estación no está asociada a un activo: no se puede registrar una medición de terreno aquí.', teclado: [[{ texto: '‹ Estación', datos: `f:${pid}:${a.eid}` }]] };
+        return this.esc.pedirValorMedicion(t, marco, a.eid, e.data.activo_id, e.data.nombre, variable);
+      case 'ra': return this.esc.pedirCaudalAforo(t, marco, a.eid, e.data.nombre);
     }
   }
 }
