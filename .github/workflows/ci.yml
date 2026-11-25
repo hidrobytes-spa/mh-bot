@@ -1,0 +1,43 @@
+name: ci
+on:
+  push: { branches: [main, develop] }
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm install
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+  # Imagen Docker publicada en GitHub Container Registry: ghcr.io/<owner>/mh-bot:main (+ :sha-xxxxxxx).
+  # EasyPanel (u otro host) la despliega desde ahí; si existe el secreto EASYPANEL_WEBHOOK se avisa para redesplegar.
+  imagen:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"   # ghcr exige minúsculas
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ steps.meta.outputs.owner }}/mh-bot:main
+            ghcr.io/${{ steps.meta.outputs.owner }}/mh-bot:sha-${{ github.sha }}
+      - name: Avisar a EasyPanel (opcional)
+        env:
+          WEBHOOK: ${{ secrets.EASYPANEL_WEBHOOK }}
+        if: env.WEBHOOK != ''
+        run: curl -fsS -X POST "$WEBHOOK" > /dev/null && echo "redespliegue solicitado"
