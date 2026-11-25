@@ -6,11 +6,12 @@ import { logger } from './lib/logger.js';
 import { crearTelegramReal } from './telegram/real.js';
 import type { Telegram } from './telegram/tipos.js';
 import type { Api } from './bot/comandos.js';
+import { Navegador, type ApiConsultas } from './bot/navegacion.js';
 
 export interface Dependencias {
   /** Para pruebas: un Telegram o una API distintos de los reales. */
   telegram?: Telegram;
-  api?: Api;
+  api?: Api & ApiConsultas;
   fetchFn?: typeof fetch;
   dormir?: (ms: number, senal?: AbortSignal) => Promise<void>;
 }
@@ -28,10 +29,11 @@ export interface Aplicacion {
  * conexión saliente. Con el bot encendido hace long-polling (sin webhook: no expone ningún puerto de entrada salvo /health, que es interno).
  */
 export function crearAplicacion(cfg: Config, deps: Dependencias = {}): Aplicacion {
+  const api = cfg.BOT_HABILITADO ? (deps.api ?? new ClienteApi({ url: cfg.API_URL, token: cfg.BOT_SERVICE_TOKEN!, fetchFn: deps.fetchFn })) : null;
   const servicio = cfg.BOT_HABILITADO
     ? new ServicioBot({
       telegram: deps.telegram ?? crearTelegramReal({ token: cfg.TELEGRAM_BOT_TOKEN!, urlBase: cfg.TELEGRAM_API_URL, fetchFn: deps.fetchFn }),
-      api: deps.api ?? new ClienteApi({ url: cfg.API_URL, token: cfg.BOT_SERVICE_TOKEN!, fetchFn: deps.fetchFn }),
+      api: api!, navegador: new Navegador({ api: api!, appUrl: cfg.APP_URL }),
       pollTimeoutS: cfg.POLL_TIMEOUT_S, limitePorMin: cfg.BOT_LIMITE_POR_MIN, esperaErrorMaxS: cfg.ESPERA_ERROR_MAX_S, dormir: deps.dormir,
     })
     : null;

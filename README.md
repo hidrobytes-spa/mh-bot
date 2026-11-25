@@ -8,12 +8,12 @@ Telegram ─ long-polling ─▶ mh-bot ─ HTTP + token propio ─▶ mh-api �
 mh-process ── sendMessage (alarmas, sin cambios) ──▶ Telegram
 ```
 
-**Estado: fase 2 (esqueleto aislado).** Solo vinculación y cuenta. Las consultas (fase 4), las acciones con confirmación (fase 5) y el asistente de lenguaje libre (fase 6) vienen después. Plan completo: `../plan-asistente-telegram/PLAN_ASISTENTE_TELEGRAM.md`.
+**Estado: fase 4 (consultas de solo lectura).** Vinculación, cuenta y consultas por menús y botones. **No modifica nada**: las acciones con confirmación (fase 5) y el asistente de lenguaje libre (fase 6) vienen después. Plan completo: `../plan-asistente-telegram/PLAN_ASISTENTE_TELEGRAM.md`.
 
 ## Reglas que el código hace cumplir
 
 - **Apagado por defecto.** Con `BOT_HABILITADO=false` solo responde `/health`: no crea ningún cliente ni abre ninguna conexión (ni a Telegram ni a `mh-api`), aunque haya tokens cargados.
-- **Sin base de datos.** Sin `pg`, `DATABASE_URL`, Redis ni `mh-shared`; una prueba lo verifica. En esta fase solo llama a tres rutas de `mh-api`: `POST /bot/vincular`, `GET /bot/yo` y `POST /bot/desvincular`.
+- **Sin base de datos.** Sin `pg`, `DATABASE_URL`, Redis ni `mh-shared`; una prueba lo verifica. Solo llama a `mh-api`: sus tres rutas de cuenta (`POST /bot/vincular`, `GET /bot/yo`, `POST /bot/desvincular`) y `GET` de consulta de la lista blanca de la API (`mh-api/src/services/botRutas.ts`); nunca PUT, PATCH ni DELETE, y ninguna vista ofrece reconocer, resolver, editar, eliminar ni crear. Cada consulta queda en la auditoría de la API (`origen = telegram`).
 - **Solo chats privados** de personas: se ignoran grupos, canales y otros bots. El usuario sale SIEMPRE del `from.id` que entrega Telegram; nada del texto cambia la identidad.
 - **Un mensaje, una vez.** Cada `update_id` se procesa una sola vez; el apagado es ordenado (termina el mensaje en curso y confirma lo procesado ante Telegram), así un reinicio no lo reprocesa.
 - **Límite de uso** por usuario (`BOT_LIMITE_POR_MIN`, 30 por defecto). Reintentos con espera creciente ante fallos de Telegram (respeta `retry_after`); `/health` pasa a `503` tras 3 fallos seguidos.
@@ -25,11 +25,19 @@ mh-process ── sendMessage (alarmas, sin cambios) ──▶ Telegram
 | Comando | Qué hace |
 |---|---|
 | `/start <código>` | Vincula este Telegram con la cuenta (el código se genera en «Mi cuenta» de la web; vale 10 minutos y es de un solo uso) |
+| `/menu` | Menú del proyecto con botones: estado general, estaciones, alarmas, motor de alarmas, gestión hídrica y bitácora (con varios proyectos, primero se elige uno) |
+| `/buscar <texto>` | Busca estaciones por nombre y las ofrece como botones |
+| `/panel` · `/alarmas` · `/derechos` · `/bitacora` · `/motor` | Atajos a esas consultas en el proyecto elegido |
+| `/proyecto` | Cambiar de proyecto |
 | `/estado` | Muestra la cuenta vinculada y sus proyectos con el rol |
 | `/desvincular` | Desvincula este Telegram |
 | `/ayuda` | Lista los comandos |
 
-Cualquier otro texto recibe «por ahora solo entiendo comandos».
+Cualquier otro texto recibe «por ahora solo entiendo comandos y botones».
+
+### Qué muestra cada consulta
+
+Estado general, estaciones (🟢 en línea · 🟡 sin datos · ⚪ nunca transmitió), ficha de estación (últimos valores con unidades; el nivel freático se rotula como profundidad al agua), extracción (hoy, 7 días, mes y año), conexión (frecuencia y eventos), alarmas abiertas y resueltas, estado del motor, saldo de derechos del año en curso (aclara que no es dato oficial de la DGA), mediciones de terreno, aforos, turnos y bitácora. Fechas en la hora del proyecto y números es-CL, igual que la web. Lo que el usuario puede ver lo decide `mh-api` (restricciones por estación, bitácora privada…); el bot no lo calcula.
 
 ## Configuración (`.env.example`)
 
@@ -39,6 +47,7 @@ Cualquier otro texto recibe «por ahora solo entiendo comandos».
 | `TELEGRAM_BOT_TOKEN` | — | Token de BotFather (obligatorio si está habilitado) |
 | `BOT_SERVICE_TOKEN` | — | Token propio del bot ante `mh-api` (≥ 24 caracteres, distinto de `SERVICE_TOKEN`) |
 | `API_URL` | `http://mh-api:3000/api/v1` | `mh-api` con su prefijo de versión |
+| `APP_URL` | — | URL https de la web: agrega «Abrir en la web» en las consultas (Telegram no admite enlaces a localhost) |
 | `TELEGRAM_API_URL` | `https://api.telegram.org` | Solo para el servidor falso de pruebas; en producción debe ser el oficial |
 | `PORT` | `3400` | `/health` y `/metrics` (internos; no se publica el puerto) |
 | `BOT_LIMITE_POR_MIN` · `POLL_TIMEOUT_S` · `ESPERA_ERROR_MAX_S` | 30 · 25 · 30 | Límite por usuario, espera del long-polling y espera máxima entre reintentos |

@@ -1,13 +1,16 @@
 import { logger } from '../lib/logger.js';
 import { crearLimitador, type Limitador } from '../lib/limitador.js';
 import { metricas } from '../lib/metricas.js';
-import type { Actualizacion, Telegram } from '../telegram/tipos.js';
+import type { Actualizacion, Callback, Telegram } from '../telegram/tipos.js';
 import { ErrorTelegram } from '../telegram/tipos.js';
 import { responder, type Api } from './comandos.js';
+import type { Navegador } from './navegacion.js';
 
 export interface OpcionesServicio {
   telegram: Telegram;
   api: Api;
+  /** Consultas por menús y botones (fase 4). Sin él solo funcionan la cuenta y la ayuda. */
+  navegador?: Navegador;
   pollTimeoutS: number;
   limitePorMin: number;
   esperaErrorMaxS: number;
@@ -99,6 +102,27 @@ export class ServicioBot {
     }
   }
 
+  /**
+   * Un botón pulsado. Mismas reglas que un mensaje: solo chats privados de personas y con límite de uso. Siempre se responde el callback (quita el «cargando»
+   * del botón) y la respuesta REEMPLAZA el mensaje donde estaba el botón, para que navegar no llene el chat.
+   */
+  private async procesarBoton(cb: Callback): Promise<void> {
+    metricas.inc('botones_recibidos');
+    const aviso = (texto?: string) => this.o.telegram.responderCallback(cb.id, texto).catch(() => undefined);
+    const m = cb.message;
+    if (cb.from.is_bot || !m || m.chat.type !== 'private' || m.chat.id !== cb.from.id) { metricas.inc('ignorados_no_privado'); await aviso(); return; }
+    if (!this.limite.permitir(String(cb.from.id))) { metricas.inc('limite_excedido'); await aviso('Estás pulsando muy rápido. Espera un momento.'); return; }
+    if (!this.o.navegador) { await aviso(); return; }
+    await aviso();
+    const v = await this.o.navegador.boton(cb.data, String(cb.from.id));
+    try { await this.o.telegram.editarMensaje(m.chat.id, m.message_id, v.texto, v.teclado); }
+    catch (e) {
+      // «message is not modified» (se pulsó lo que ya se veía): nada que hacer. Cualquier otro fallo de edición (mensaje viejo o borrado): se envía uno nuevo.
+      if (e instanceof ErrorTelegram && e.codigo === 400 && /not modified/i.test(e.message)) return;
+      await this.o.telegram.enviarMensaje(m.chat.id, v.texto, v.teclado);
+    }
+  }
+
   /** Procesa UNA actualización. Nunca lanza. */
   async procesar(a: Actualizacion): Promise<void> {
     try {
@@ -106,6 +130,7 @@ export class ServicioBot {
       this.vistos.add(a.update_id);
       if (this.vistos.size > MAX_VISTOS) this.vistos.delete(this.vistos.values().next().value as number);
 
+      if (a.callback_query) { await this.procesarBoton(a.callback_query); return; }
       const m = a.message;
       if (!m) { metricas.inc('ignorados_sin_mensaje'); return; }
       metricas.inc('mensajes_recibidos');
@@ -119,8 +144,8 @@ export class ServicioBot {
         if (this.avisoLimite.permitir(String(m.from.id))) await this.o.telegram.enviarMensaje(m.chat.id, 'Estás enviando mensajes muy rápido. Espera un momento.');
         return;
       }
-      const texto = await responder(m, this.o.api);
-      await this.o.telegram.enviarMensaje(m.chat.id, texto);
+      const v = await responder(m, this.o.api, this.o.navegador);
+      await this.o.telegram.enviarMensaje(m.chat.id, v.texto, v.teclado);
     } catch (e) {
       metricas.inc('errores_proceso');
       logger.error({ err: (e as Error).message, update: a.update_id }, 'error al procesar un mensaje');

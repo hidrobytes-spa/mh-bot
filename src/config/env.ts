@@ -15,6 +15,8 @@ const Esquema = z.object({
   TELEGRAM_API_URL: z.preprocess(vacioEsAusente, z.string().url().default('https://api.telegram.org')),
   /** mh-api, con el prefijo de versión. */
   API_URL: z.preprocess(vacioEsAusente, z.string().url().default('http://mh-api:3000/api/v1')),
+  /** URL pública de la web (https), solo para el botón «Abrir en la web». Telegram no admite enlaces a localhost. Opcional. */
+  APP_URL: z.preprocess(vacioEsAusente, z.string().url().optional()),
   /** Token propio del bot ante mh-api (BOT_SERVICE_TOKEN de la API). */
   BOT_SERVICE_TOKEN: z.preprocess(vacioEsAusente, z.string().min(24, 'mínimo 24 caracteres').optional()),
 

@@ -1,6 +1,6 @@
 {
   "name": "mh-bot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Asistente de Telegram de Monitoreo Hídrico: adaptador de canal (vinculación, menús). No accede a la base de datos: todo pasa por mh-api",
   "type": "module",

@@ -1,5 +1,5 @@
 import { sinSecretos } from '../lib/logger.js';
-import { ErrorTelegram, type Actualizacion, type Telegram } from './tipos.js';
+import { ErrorTelegram, validarTeclado, type Actualizacion, type Teclado, type Telegram } from './tipos.js';
 
 export interface OpcionesTelegramReal {
   token: string;
@@ -9,6 +9,12 @@ export interface OpcionesTelegramReal {
 }
 
 interface RespuestaTelegram<T> { ok: boolean; result?: T; description?: string; error_code?: number; parameters?: { retry_after?: number } }
+
+/** El teclado en el formato de Telegram: `callback_data` si pulsa, `url` si abre un enlace. */
+const markup = (t: Teclado | undefined) => {
+  const v = validarTeclado(t);
+  return v ? { reply_markup: { inline_keyboard: v.map((fila) => fila.map((b) => (b.url ? { text: b.texto, url: b.url } : { text: b.texto, callback_data: b.datos }))) } } : {};
+};
 
 /**
  * Cliente de la API de Bot de Telegram por HTTPS (long-polling con getUpdates; sin webhook, así no se expone ningún puerto).
@@ -39,10 +45,16 @@ export function crearTelegramReal({ token, urlBase, fetchFn = fetch }: OpcionesT
 
   return {
     obtenerActualizaciones(offset, timeoutS, senal) {
-      return llamar<Actualizacion[]>('getUpdates', { ...(offset === undefined ? {} : { offset }), timeout: timeoutS, allowed_updates: ['message'] }, (timeoutS + 15) * 1000, senal);
+      return llamar<Actualizacion[]>('getUpdates', { ...(offset === undefined ? {} : { offset }), timeout: timeoutS, allowed_updates: ['message', 'callback_query'] }, (timeoutS + 15) * 1000, senal);
     },
-    async enviarMensaje(chatId, texto) {
-      await llamar('sendMessage', { chat_id: chatId, text: texto, disable_web_page_preview: true }, 15_000);
+    async enviarMensaje(chatId, texto, teclado) {
+      await llamar('sendMessage', { chat_id: chatId, text: texto, disable_web_page_preview: true, ...markup(teclado) }, 15_000);
+    },
+    async editarMensaje(chatId, mensajeId, texto, teclado) {
+      await llamar('editMessageText', { chat_id: chatId, message_id: mensajeId, text: texto, disable_web_page_preview: true, ...markup(teclado) }, 15_000);
+    },
+    async responderCallback(callbackId, texto) {
+      await llamar('answerCallbackQuery', { callback_query_id: callbackId, ...(texto ? { text: texto } : {}) }, 15_000);
     },
     async quienSoy() {
       const m = await llamar<{ username?: string }>('getMe', {}, 15_000);
