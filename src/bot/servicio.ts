@@ -5,12 +5,15 @@ import type { Actualizacion, Callback, Telegram } from '../telegram/tipos.js';
 import { ErrorTelegram } from '../telegram/tipos.js';
 import { responder, type Api } from './comandos.js';
 import type { Navegador } from './navegacion.js';
+import type { Asistente } from '../asistente/asistente.js';
 
 export interface OpcionesServicio {
   telegram: Telegram;
   api: Api;
   /** Consultas por menús y botones (fase 4). Sin él solo funcionan la cuenta y la ayuda. */
   navegador?: Navegador;
+  /** Asistente de texto libre (fase 6). Sin él, el texto que no es un comando recibe «solo entiendo comandos y botones». */
+  asistente?: Asistente;
   pollTimeoutS: number;
   limitePorMin: number;
   esperaErrorMaxS: number;
@@ -144,7 +147,7 @@ export class ServicioBot {
         if (this.avisoLimite.permitir(String(m.from.id))) await this.o.telegram.enviarMensaje(m.chat.id, 'Estás enviando mensajes muy rápido. Espera un momento.');
         return;
       }
-      const v = await responder(m, this.o.api, this.o.navegador);
+      const v = await responder(m, this.o.api, this.o.navegador, this.o.asistente);
       await this.o.telegram.enviarMensaje(m.chat.id, v.texto, v.teclado);
     } catch (e) {
       metricas.inc('errores_proceso');

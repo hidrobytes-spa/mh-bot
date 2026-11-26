@@ -8,7 +8,7 @@ Telegram ─ long-polling ─▶ mh-bot ─ HTTP + token propio ─▶ mh-api �
 mh-process ── sendMessage (alarmas, sin cambios) ──▶ Telegram
 ```
 
-**Estado: fase 5 (acciones con confirmación).** Vinculación, cuenta, consultas por menús y botones y, **solo con `BOT_ESCRITURA=true`**, reconocer/resolver alarmas y crear bitácora, mediciones y aforos, siempre con confirmación. **Nunca edita ni elimina nada.** El asistente de lenguaje libre (fase 6) viene después. Plan completo: `../plan-asistente-telegram/PLAN_ASISTENTE_TELEGRAM.md`.
+**Estado: fase 6 (asistente de IA, texto libre).** Vinculación, cuenta, consultas por menús y botones, acciones con confirmación (solo con `BOT_ESCRITURA=true`, nunca editar ni eliminar) y, **solo con `ASISTENTE_LLM=true`**, preguntas en lenguaje natural que el asistente responde con herramientas de consulta. El asistente **no escribe nada** y nunca ve la base ni las credenciales. Plan completo: `../plan-asistente-telegram/PLAN_ASISTENTE_TELEGRAM.md`.
 
 ## Reglas que el código hace cumplir
 
@@ -19,6 +19,19 @@ mh-process ── sendMessage (alarmas, sin cambios) ──▶ Telegram
 - **Límite de uso** por usuario (`BOT_LIMITE_POR_MIN`, 30 por defecto). Reintentos con espera creciente ante fallos de Telegram (respeta `retry_after`); `/health` pasa a `503` tras 3 fallos seguidos.
 - **Secretos.** El token de Telegram viaja en la URL de la API de Telegram: nunca se registra ni queda en un mensaje de error. Los errores de configuración nombran la variable, no su valor.
 - **Una sola instancia por token** de Telegram (dos con `getUpdates` se pisan). `mh-process` usa el **mismo** bot pero solo envía.
+
+## Asistente de IA (fase 6)
+
+Apagado por defecto (`ASISTENTE_LLM=false`): sin él **no se crea ningún proveedor y ningún texto ni dato sale hacia un modelo externo**; el texto que no es un comando recibe «solo entiendo comandos y botones». Con él encendido, el texto libre es una pregunta.
+
+- **Qué puede hacer:** consultar y explicar (estado general, estaciones, fichas, extracción, conexión, alarmas, motor, saldo de derechos, mediciones, aforos, turnos y bitácora). Para actuar (reconocer, resolver, registrar) orienta a `/menu` y los botones con confirmación de la fase 5: **no tiene ninguna herramienta que escriba**, así que un texto leído de la plataforma no puede «dar órdenes» que se ejecuten.
+- **Herramientas cerradas** (`src/asistente/herramientas.ts`): 13, todas de lectura (las mismas rutas `GET` de la lista blanca de `mh-api`). El proyecto y el usuario **no son argumentos**: los fija el bot (el proyecto elegido y el Telegram de la persona). Argumentos de más, ids inválidos o herramientas inexistentes se rechazan sin llamar a la plataforma. Cada llamada va con la identidad de la persona: `mh-api` aplica sus permisos y restricciones y la audita (`telegram.consulta`).
+- **Datos hacia el proveedor, mínimos y sin datos personales:** al modelo vuelve el mismo texto que ven las personas en los menús (mismos decimales, unidades y criterios que la web) **sin** titulares de derechos ni nombres de quienes reconocieron o crearon algo (el RUT, el correo y el teléfono nunca llegan al bot). Los textos escritos por usuarios (títulos de bitácora) viajan en un bloque `<datos>`, en una línea, acotados y sin poder cerrar el bloque: son información, no instrucciones.
+- **Sin inventar valores:** el modelo debe copiar las cifras de los resultados y no calcular otras. Antes de enviar, el bot verifica que toda cifra con decimales o de 100 o más (salvo años) esté en lo que devolvieron las herramientas; si no, **no envía la respuesta** y entrega los datos consultados. Si una herramienta falla o no hay datos, el modelo lo dice.
+- **Límites y gasto:** `ASISTENTE_LIMITE_DIA` mensajes por persona y día (30), `ASISTENTE_TOPE_TOKENS_DIA` tokens por día para todo el bot (300 000), máximo 4 vueltas y 6 consultas por pregunta, mensajes de hasta 1000 caracteres, tiempo máximo por llamada. Un diálogo de la fase 5 en curso tiene prioridad; los comandos nunca pasan por el modelo.
+- **Registro:** cada pregunta deja un registro (`evento: asistente_uso`) con persona, proyecto, proveedor, modelo, herramientas, tokens, tiempos y si se bloqueó por cifras; con `ASISTENTE_LOG_CONTENIDO=true` incluye además el contenido exacto enviado al proveedor. La clave del proveedor no se registra jamás. Los contadores salen en `/metrics`.
+- **Proveedor:** adaptador de Anthropic (`claude-haiku-5-5` por defecto, configurable) detrás de una interfaz; cambiar de proveedor es cambiar el adaptador. En producción la URL debe ser la oficial.
+- **Evaluación con un proveedor real** (preguntas de referencia sobre datos de ejemplo; exige confirmar el envío): `npm run evaluar-asistente` con `ANTHROPIC_API_KEY` y `CONFIRMO_ENVIO_A_PROVEEDOR=si`.
 
 ## Comandos
 
@@ -34,7 +47,7 @@ mh-process ── sendMessage (alarmas, sin cambios) ──▶ Telegram
 | `/desvincular` | Desvincula este Telegram |
 | `/ayuda` | Lista los comandos |
 
-Cualquier otro texto recibe «por ahora solo entiendo comandos y botones».
+Cualquier otro texto recibe «por ahora solo entiendo comandos y botones» (o, con `ASISTENTE_LLM=true`, se responde como pregunta al asistente de IA).
 
 ### Qué muestra cada consulta
 
@@ -45,6 +58,10 @@ Estado general, estaciones (🟢 en línea · 🟡 sin datos · ⚪ nunca transm
 | Variable | Por defecto | Para qué |
 |---|---|---|
 | `BOT_HABILITADO` | `false` | Interruptor general (debe coincidir con el de `mh-api`) |
+| `ASISTENTE_LLM` | `false` | Asistente de IA de texto libre (envía preguntas y resultados de consulta, sin datos personales, a un proveedor externo; requiere aprobación previa) |
+| `ANTHROPIC_API_KEY` · `ASISTENTE_MODELO` | — · `claude-haiku-5-5` | Clave del proveedor (obligatoria con `ASISTENTE_LLM`) y modelo |
+| `ASISTENTE_LIMITE_DIA` · `ASISTENTE_TOPE_TOKENS_DIA` | 30 · 300000 | Mensajes por persona y día; tope de tokens por día para todo el bot |
+| `ASISTENTE_MAX_TOKENS` · `ASISTENTE_TIMEOUT_S` · `ASISTENTE_LOG_CONTENIDO` | 700 · 25 · `false` | Tokens de salida, tiempo máximo por llamada y registro del contenido enviado |
 | `BOT_ESCRITURA` | `false` | Acciones con confirmación (reconocer/resolver, bitácora, medición, aforo). Debe coincidir con el de `mh-api`, que es quien lo impone |
 | `TELEGRAM_BOT_TOKEN` | — | Token de BotFather (obligatorio si está habilitado) |
 | `BOT_SERVICE_TOKEN` | — | Token propio del bot ante `mh-api` (≥ 24 caracteres, distinto de `SERVICE_TOKEN`) |

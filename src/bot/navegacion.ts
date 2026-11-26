@@ -118,6 +118,19 @@ export class Navegador {
     return { vista: { ...vistaProyectos(ps), texto: 'Tienes varios proyectos. Elige uno:' } };
   }
 
+  // ------------------------------------------------------------------------------------------ asistente de texto libre (fase 6)
+  /** Las consultas de solo lectura (con el olvido de la caché si la cuenta se desvincula): las únicas que usan las herramientas del asistente. */
+  get consultas(): ApiConsultas { return this.api; }
+
+  /** Quién es la persona y sobre qué proyecto habla (el único o el último que eligió). Sin vínculo o sin proyecto elegido → la vista que lo explica. */
+  async paraAsistente(t: string): Promise<{ ok: true; pid: number; c: Ctx } | { ok: false; vista: Vista }> {
+    const p = await this.proyectoDeComando(t);
+    if ('vista' in p) return { ok: false, vista: final(p.vista) };
+    const x = await this.contexto(t, p.pid);
+    if (!x.ok) return { ok: false, vista: final(x.vista) };
+    return { ok: true, pid: p.pid, c: x.c };
+  }
+
   // ------------------------------------------------------------------------------------------ diálogos de las acciones (fase 5)
   /** Texto que no es un comando: si hay una acción a medias (comentario, título, valor…) es la respuesta a lo que se pidió; si no, `null`. */
   texto(t: string, texto: string): Vista | null { const v = this.esc?.texto(t, texto); return v ? final(v) : null; }

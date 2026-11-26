@@ -3,6 +3,7 @@ import { metricas } from '../lib/metricas.js';
 import type { Mensaje } from '../telegram/tipos.js';
 import { SIN_VINCULO, type Navegador } from './navegacion.js';
 import { final, type Vista } from './vistas.js';
+import type { Asistente } from '../asistente/asistente.js';
 
 /**
  * Comandos de texto. Todo es determinista: no hay IA ni lenguaje libre. Cada respuesta sale de lo que dice mh-api; el bot no calcula, no decide permisos
@@ -56,13 +57,15 @@ function listarProyectos(yo: Yo): string {
 
 const COMANDOS = ['start', 'ayuda', 'help', 'estado', 'desvincular', 'menu', 'menú', 'inicio', 'proyecto', 'proyectos', 'panel', 'alarmas', 'derechos', 'bitacora', 'bitácora', 'motor', 'buscar', 'cancelar'];
 
-export async function responder(m: Mensaje, api: Api, nav?: Navegador): Promise<Vista> {
+export async function responder(m: Mensaje, api: Api, nav?: Navegador, asistente?: Asistente): Promise<Vista> {
   const telegramId = String(m.from!.id);
   const cmd = interpretar(m.text ?? '');
   if (!cmd) {
     // Con una acción a medias (comentario, título, valor…) el texto es la respuesta a lo que se pidió.
     const dialogo = nav?.texto(telegramId, m.text ?? '');
     if (dialogo) { metricas.inc('texto_dialogo'); return dialogo; }
+    // Con el asistente de IA encendido, el texto libre es una pregunta; si no, el bot solo entiende comandos y botones.
+    if (asistente) { metricas.inc('texto_asistente'); return final(await asistente.responder(telegramId, m.text ?? '')); }
     metricas.inc('texto_libre');
     return { texto: 'Por ahora solo entiendo comandos y botones. Escribe /menu para empezar o /ayuda para ver los comandos.' };
   }

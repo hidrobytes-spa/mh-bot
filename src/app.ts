@@ -8,6 +8,9 @@ import type { Telegram } from './telegram/tipos.js';
 import type { Api } from './bot/comandos.js';
 import { Navegador, type ApiConsultas } from './bot/navegacion.js';
 import type { ApiEscritura } from './bot/escritura.js';
+import { Asistente } from './asistente/asistente.js';
+import { crearAnthropic } from './asistente/anthropic.js';
+import type { ProveedorLlm } from './asistente/tipos.js';
 
 export interface Dependencias {
   /** Para pruebas: un Telegram o una API distintos de los reales. */
@@ -15,6 +18,8 @@ export interface Dependencias {
   api?: Api & ApiConsultas & Partial<ApiEscritura>;
   fetchFn?: typeof fetch;
   dormir?: (ms: number, senal?: AbortSignal) => Promise<void>;
+  /** Para pruebas: un proveedor de lenguaje distinto del real (solo se usa con ASISTENTE_LLM=true). */
+  llm?: ProveedorLlm;
 }
 
 export interface Aplicacion {
@@ -31,10 +36,18 @@ export interface Aplicacion {
  */
 export function crearAplicacion(cfg: Config, deps: Dependencias = {}): Aplicacion {
   const api = cfg.BOT_HABILITADO ? (deps.api ?? new ClienteApi({ url: cfg.API_URL, token: cfg.BOT_SERVICE_TOKEN!, fetchFn: deps.fetchFn })) : null;
+  // Con ASISTENTE_LLM=false (lo normal) no se crea ningún proveedor ni asistente: ningún texto ni dato sale hacia un modelo externo.
+  const navegador = cfg.BOT_HABILITADO ? new Navegador({ api: api!, appUrl: cfg.APP_URL, ...(cfg.BOT_ESCRITURA ? { escritura: api! as ApiEscritura } : {}) }) : null;
+  const asistente = cfg.BOT_HABILITADO && cfg.ASISTENTE_LLM
+    ? new Asistente({
+      navegador: navegador!, proveedor: deps.llm ?? crearAnthropic({ apiKey: cfg.ANTHROPIC_API_KEY!, modelo: cfg.ASISTENTE_MODELO, urlBase: cfg.ASISTENTE_API_URL, timeoutMs: cfg.ASISTENTE_TIMEOUT_S * 1000, fetchFn: deps.fetchFn }),
+      limiteDia: cfg.ASISTENTE_LIMITE_DIA, topeTokensDia: cfg.ASISTENTE_TOPE_TOKENS_DIA, maxTokensSalida: cfg.ASISTENTE_MAX_TOKENS, timeoutMs: cfg.ASISTENTE_TIMEOUT_S * 1000, logContenido: cfg.ASISTENTE_LOG_CONTENIDO,
+    })
+    : undefined;
   const servicio = cfg.BOT_HABILITADO
     ? new ServicioBot({
       telegram: deps.telegram ?? crearTelegramReal({ token: cfg.TELEGRAM_BOT_TOKEN!, urlBase: cfg.TELEGRAM_API_URL, fetchFn: deps.fetchFn }),
-      api: api!, navegador: new Navegador({ api: api!, appUrl: cfg.APP_URL, ...(cfg.BOT_ESCRITURA ? { escritura: api! as ApiEscritura } : {}) }),
+      api: api!, navegador: navegador!, asistente,
       pollTimeoutS: cfg.POLL_TIMEOUT_S, limitePorMin: cfg.BOT_LIMITE_POR_MIN, esperaErrorMaxS: cfg.ESPERA_ERROR_MAX_S, dormir: deps.dormir,
     })
     : null;
