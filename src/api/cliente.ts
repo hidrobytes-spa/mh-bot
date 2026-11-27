@@ -47,6 +47,8 @@ function entero(n: number, que: string): number {
   if (!Number.isInteger(n) || n <= 0) throw new Error(`${que} inválido`);
   return n;
 }
+/** Identidad de la web: `w:<id de usuario>`. Los ids de Telegram son solo dígitos, así que nunca se confunden. */
+export const esWeb = (actor: string): boolean => /^w:\d{1,18}$/.test(actor);
 const qs = (o: Record<string, string | number | undefined>): string => {
   const p = Object.entries(o).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`);
   return p.length ? `?${p.join('&')}` : '';
@@ -64,6 +66,7 @@ export class ClienteApi {
   private readonly token: string;
   private readonly timeoutMs: number;
   private readonly fetchFn: typeof fetch;
+  private readonly credencialesWeb = new Map<string, { valor: string; hasta: number }>();
 
   constructor(o: OpcionesClienteApi) {
     this.url = o.url.replace(/\/+$/, ''); this.token = o.token; this.timeoutMs = o.timeoutMs ?? 10_000; this.fetchFn = o.fetchFn ?? fetch;
@@ -71,7 +74,12 @@ export class ClienteApi {
 
   private async llamar<T>(metodo: string, ruta: string, o: { actor?: string; cuerpo?: unknown } = {}): Promise<Resultado<T>> {
     const cab: Record<string, string> = { 'x-mh-service-token': this.token, accept: 'application/json' };
-    if (o.actor) cab['x-mh-actor'] = `telegram:${o.actor}`;
+    if (o.actor) {
+      // Telegram: el id que dio Telegram. Web: la credencial firmada por mh-api para ESA persona (el bot solo la reenvía; no puede fabricarla).
+      const actor = esWeb(o.actor) ? this.credencialesWeb.get(o.actor)?.valor : `telegram:${o.actor}`;
+      if (!actor) return { ok: false, status: 401, mensaje: 'no hay una credencial vigente para esta persona' };
+      cab['x-mh-actor'] = actor;
+    }
     if (o.cuerpo !== undefined) cab['content-type'] = 'application/json';
     let r: Response;
     try {
@@ -88,6 +96,13 @@ export class ClienteApi {
       return { ok: false, status: r.status, mensaje: d ?? c.error ?? `error ${r.status}`, ...(typeof c.referencia === 'string' ? { referencia: c.referencia } : {}) };
     }
     return { ok: true, data: j as T };
+  }
+
+  /** Guarda la credencial que mh-api emitió para esta persona de la web (`clave` = `w:<usuario>`). Caduca sola; cada pregunta trae una nueva. */
+  fijarCredencialWeb(clave: string, valor: string, hasta: number): void {
+    if (!esWeb(clave)) throw new Error('clave web inválida');
+    if (this.credencialesWeb.size > 5000) this.credencialesWeb.clear();
+    this.credencialesWeb.set(clave, { valor, hasta });
   }
 
   /** GET de lectura en nombre de un usuario de Telegram. Los ids ya vienen validados por quien arma la ruta. */

@@ -20,6 +20,11 @@ const Esquema = z.object({
    * solo entiende comandos y botones. Encenderlo exige una decisión previa sobre qué datos pueden salir (ver docs de la fase 6).
    */
   ASISTENTE_LLM: z.preprocess(vacioEsAusente, z.enum(['true', 'false']).default('false')).transform((v) => v === 'true'),
+  /**
+   * El mismo asistente para el chat de la web (consulta, sin escritura). Apagado por defecto. Lo llama mh-api (con BOT_SERVICE_TOKEN) en /interno/asistente-web; exige ASISTENTE_LLM.
+   * El puerto del bot es interno: no se publica fuera de la red de la plataforma.
+   */
+  ASISTENTE_WEB: z.preprocess(vacioEsAusente, z.enum(['true', 'false']).default('false')).transform((v) => v === 'true'),
   /** Clave del proveedor (Anthropic). Solo se usa en la cabecera x-api-key; nunca se registra. */
   ANTHROPIC_API_KEY: z.preprocess(vacioEsAusente, z.string().min(20, 'mínimo 20 caracteres').optional()),
   ASISTENTE_MODELO: z.preprocess(vacioEsAusente, z.string().min(3).max(80).default('claude-haiku-5-5')),
@@ -58,6 +63,7 @@ const EsquemaSeguro = Esquema.superRefine((e, ctx) => {
     if (!e.BOT_HABILITADO) ctx.addIssue({ code: 'custom', path: ['ASISTENTE_LLM'], message: 'ASISTENTE_LLM exige BOT_HABILITADO=true' });
     if (!e.ANTHROPIC_API_KEY) ctx.addIssue({ code: 'custom', path: ['ANTHROPIC_API_KEY'], message: 'ASISTENTE_LLM exige ANTHROPIC_API_KEY' });
   }
+  if (e.ASISTENTE_WEB && !e.ASISTENTE_LLM) ctx.addIssue({ code: 'custom', path: ['ASISTENTE_WEB'], message: 'ASISTENTE_WEB exige ASISTENTE_LLM=true' });
   if (e.NODE_ENV === 'production') {
     if (marcadorDeEjemplo(e.ANTHROPIC_API_KEY)) ctx.addIssue({ code: 'custom', path: ['ANTHROPIC_API_KEY'], message: 'conserva el valor de ejemplo (CAMBIAR…): define una clave real' });
     // En producción los datos solo pueden ir al proveedor oficial: una URL distinta enviaría la clave y las conversaciones a otro lado.

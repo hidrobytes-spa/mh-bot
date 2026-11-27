@@ -2,6 +2,7 @@ import { ClienteApi } from './api/cliente.js';
 import { ServicioBot, type EstadoServicio } from './bot/servicio.js';
 import type { Config } from './config/env.js';
 import { crearServidorHealth } from './http/health.js';
+import { crearManejadorInterno } from './http/interno.js';
 import { logger } from './lib/logger.js';
 import { crearTelegramReal } from './telegram/real.js';
 import type { Telegram } from './telegram/tipos.js';
@@ -55,7 +56,12 @@ export function crearAplicacion(cfg: Config, deps: Dependencias = {}): Aplicacio
   const estado = (): Record<string, unknown> & { estado: string } => (servicio
     ? { ...servicio.estado() }
     : { estado: 'apagado', motivo: 'BOT_HABILITADO=false: no hay conexión con Telegram ni con la plataforma' });
-  const http = crearServidorHealth(estado);
+  // Entrada interna del chat de la web: solo con ASISTENTE_WEB=true (y por tanto ASISTENTE_LLM). Sin eso /interno/… no existe.
+  const apiWeb = api as unknown as { fijarCredencialWeb?: (clave: string, valor: string, hasta: number) => void } | null;
+  const interno = cfg.ASISTENTE_WEB && asistente && apiWeb?.fijarCredencialWeb
+    ? crearManejadorInterno({ token: cfg.BOT_SERVICE_TOKEN!, asistente, api: { fijarCredencialWeb: (c, v, h) => apiWeb.fijarCredencialWeb!(c, v, h) } })
+    : undefined;
+  const http = crearServidorHealth(estado, interno);
 
   return {
     async iniciar() {

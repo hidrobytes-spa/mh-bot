@@ -1,5 +1,16 @@
 # Changelog — mh-bot
 
+## 0.5.0 — 2026-11-27
+
+**Chat del asistente en la web** (solo consulta) y **cambio en las cifras sin respaldo**. Apagado por defecto (`ASISTENTE_WEB=false`). Requiere `mh-api` ≥ 0.14.0 para el chat web.
+
+- **Cifras sin respaldo, sin aviso de bloqueo (decisión del PM).** El chat y Telegram solo entregan información que está en la base de datos de la plataforma. Si el texto del modelo trae una cifra que no viene de las consultas, ese texto **no se muestra** y se entregan directamente los datos consultados, sin «no pude verificar…» ni disculpas; si no hubo consultas, «No encontré ese dato en la plataforma». La respuesta sustituida no lleva el pie «Respuesta del asistente de IA» (son datos de la plataforma) ni queda en el historial corto. Métrica `asistente_cifras_sustituidas` (antes `asistente_bloqueado_cifras`) y campo `cifras_sustituidas` en el registro.
+- **Entrada interna para la web** (`src/http/interno.ts`, solo con `ASISTENTE_WEB=true`): `POST /interno/asistente-web` (pregunta), `POST /interno/asistente-web/nueva` (olvidar la conversación) y `GET /interno/asistente-web/estado?uid=` (uso del día). Token del bot en comparación de tiempo constante, cuerpo ≤ 16 KB, esquemas estrictos; sin token → 401; apagado → 404.
+- **Identidad web sin que el bot pueda falsificarla:** `mh-api` emite una credencial firmada de 2 minutos para esa persona y el bot solo la reenvía como `x-mh-actor`. Sin credencial vigente no sale ninguna llamada a `mh-api`. Los ids de Telegram (solo dígitos) y los de la web (`w:<usuario>`) no se confunden.
+- **Respuesta para la web:** `{estado, texto, fuentes, uso}` con el «Basado en» (qué herramientas se usaron y cuándo). Prompt propio para la web (sin `/menu`). Contador diario separado del de Telegram; tope de gasto compartido; historial corto por persona y proyecto.
+- Refactor sin cambios de comportamiento en Telegram: el turno (límites, vueltas, verificación, registro) es común (`Asistente.turno`).
+- **Pruebas:** 189 (`npm test`; nueva `asistente_web.test.ts`, 12 casos: token, credencial, solicitudes inválidas, cifras, límite, nueva conversación, sin acceso, fallo del modelo, cliente).
+
 ## 0.4.0 — 2026-11-27
 
 Asistente de Telegram, Fase 6: **asistente de IA para texto libre** (solo consulta). **Apagado por defecto** (`ASISTENTE_LLM=false`: ningún proveedor, ningún dato sale). Sin cambios en `mh-api`. Decisiones tomadas con el PM: construir con proveedor simulado y LLM apagado (conectar el real cuando el marco legal lo apruebe), Claude Haiku 5.5 por defecto, datos hacia el proveedor sin datos personales, y alcance solo de consulta.

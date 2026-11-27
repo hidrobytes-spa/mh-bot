@@ -102,12 +102,13 @@ test('inyección: un título de bitácora que «da órdenes» es solo un dato de
 });
 
 // ------------------------------------------------------------------------------------------------ sin inventar valores
-test('cifras: si el modelo escribe un valor que no vino de las herramientas, la respuesta NO se envía y se entregan los datos consultados', async () => {
+test('cifras: si el modelo escribe un valor que no vino de las herramientas, ese texto no se muestra y se entregan directamente los datos consultados, sin aviso de bloqueo', async () => {
   const llm = new LlmGuion((e, v) => (v === 1 ? pide(['ficha_estacion', { estacion_id: 1 }]) : dice('El nivel es 99,99 m, todo normal.')));
   const x = armar(llm);
   const r = await preguntar(x, '¿cómo está el pozo 1?');
-  assert.match(r.texto, /No pude verificar que las cifras/); assert.doesNotMatch(r.texto, /99,99/); assert.match(r.texto, /profundidad al agua\): 12,346 m/);
-  assert.equal(metricas.get('asistente_bloqueado_cifras'), 1);
+  assert.doesNotMatch(r.texto, /No pude verificar|no la envío|bloque/i, 'sin mensaje de bloqueo ni disculpa'); assert.doesNotMatch(r.texto, /99,99/); assert.match(r.texto, /profundidad al agua\): 12,346 m/);
+  assert.doesNotMatch(r.texto, /Respuesta del asistente de IA/, 'son datos de la plataforma, no texto escrito por el modelo');
+  assert.equal(metricas.get('asistente_cifras_sustituidas'), 1);
 });
 
 test('cifras: lo respaldado pasa (valores copiados, conteos chicos, años y números de la propia pregunta)', async () => {

@@ -131,6 +131,13 @@ export class Navegador {
     return { ok: true, pid: p.pid, c: x.c };
   }
 
+  /** Igual, para la web: el proyecto ya viene dado (mh-api lo validó) y `t` es la identidad web (`w:<usuario>`). Sin acceso al proyecto → el motivo en texto. */
+  async paraAsistenteWeb(t: string, pid: number): Promise<{ ok: true; pid: number; c: Ctx } | { ok: false; texto: string }> {
+    const x = await this.contexto(t, pid);
+    if (!x.ok) return { ok: false, texto: x.vista.texto };
+    return { ok: true, pid, c: x.c };
+  }
+
   // ------------------------------------------------------------------------------------------ diálogos de las acciones (fase 5)
   /** Texto que no es un comando: si hay una acción a medias (comentario, título, valor…) es la respuesta a lo que se pidió; si no, `null`. */
   texto(t: string, texto: string): Vista | null { const v = this.esc?.texto(t, texto); return v ? final(v) : null; }
