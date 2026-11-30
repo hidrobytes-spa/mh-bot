@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crearAplicacion } from '../src/app.js';
@@ -97,9 +97,19 @@ test('arquitectura: mh-bot no depende de bases de datos, de mh-shared ni de Redi
   }
 });
 
-test('arquitectura: el bot solo llama a rutas /bot/* de mh-api (nunca a rutas de negocio) en esta fase', () => {
+test('arquitectura: el bot solo hace GET de consulta a rutas de la lista blanca de mh-api, más las 3 de su cuenta (/bot/*); jamás PUT, PATCH ni DELETE', () => {
   const raiz = fileURLToPath(new URL('..', import.meta.url));
   const t = readFileSync(join(raiz, 'src/api/cliente.ts'), 'utf8');
-  const rutas = [...t.matchAll(/this\.llamar(?:<[^>]*>)?\('(GET|POST|PUT|PATCH|DELETE)', '([^']+)'/g)].map((m) => `${m[1]} ${m[2]}`).sort();
-  assert.deepEqual(rutas, ['GET /bot/yo', 'POST /bot/desvincular', 'POST /bot/vincular']);
+  // Los métodos HTTP que el cliente puede usar: el único `llamar` con método explícito son las 3 rutas de la cuenta; todas las consultas pasan por `leer` (GET).
+  const explicitas = [...t.matchAll(/this\.llamar(?:<[^>]*>)?\('(GET|POST|PUT|PATCH|DELETE)', '([^']+)'/g)].map((m) => `${m[1]} ${m[2]}`).sort();
+  assert.deepEqual(explicitas, ['GET /bot/yo', 'POST /bot/desvincular', 'POST /bot/vincular']);
+  assert.match(t, /private leer<T>\(telegramId: string, ruta: string\): Promise<Resultado<T>> \{ return this\.llamar<T>\('GET', ruta/);
+  assert.doesNotMatch(t, /'(PUT|PATCH|DELETE)'/);
+  // Las rutas de consulta (`${this.p(pid)}/…`), con los ids como :proyectoId/:id, deben existir en la lista blanca de mh-api.
+  const consultas = [...t.matchAll(/this\.leer<[^>]*>\([^,]+, `\$\{this\.p\(pid\)\}([^`]*)`/g)].map((m) => `/proyectos/:proyectoId${m[1].replace(/\$\{entero\([^)]*\)\}/g, ':id').replace(/\$\{qs\(.*\)\}$/, '')}`).sort();
+  assert.ok(consultas.length >= 12, `consultas encontradas: ${consultas.length}`);
+  const botRutas = join(raiz, '..', 'mh-api', 'src', 'services', 'botRutas.ts');
+  if (!existsSync(botRutas)) return;   // en CI el repo hermano no está: esta comprobación cruzada se omite (la lista blanca la verifica mh-api)
+  const permitidas = new Set([...readFileSync(botRutas, 'utf8').matchAll(/\{ metodo: 'GET', patron: '([^']+)' \}/g)].map((m) => m[1]));
+  for (const c of consultas) assert.ok(permitidas.has(c), `${c} no está en la lista blanca de mh-api`);
 });

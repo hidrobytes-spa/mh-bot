@@ -14,7 +14,7 @@ test('Telegram real: getMe, sendMessage (texto plano, sin Markdown) y getUpdates
     const tg = crearTelegramReal({ token: f.token, urlBase: f.url });
     assert.deepEqual(await tg.quienSoy(), { usuario: 'mh_bot_falso' });
     await tg.enviarMensaje(1001, 'hola *no es negrita*');
-    assert.deepEqual(f.enviados(), [{ chat_id: 1001, text: 'hola *no es negrita*' }]);
+    assert.deepEqual(f.enviados(), [{ chat_id: 1001, text: 'hola *no es negrita*', message_id: 1 }]);
     const a = f.simular({ id: 1001, texto: '/ayuda' }); const b = f.simular({ id: 1002, texto: '/estado' });
     const lote = await tg.obtenerActualizaciones(undefined, 0);
     assert.deepEqual(lote.map((u) => u.update_id), [a, b]);
@@ -77,6 +77,25 @@ test('Telegram real: abortar una espera (apagado) rechaza con AbortError, no con
   } finally { await f.cerrar(); }
 });
 
+test('Telegram real: teclado en línea, edición de mensajes y respuesta de callbacks; un botón que no cabe en 64 bytes se rechaza antes de enviar', async () => {
+  const f = await iniciarTelegramFalso();
+  try {
+    const tg = crearTelegramReal({ token: f.token, urlBase: f.url });
+    await tg.enviarMensaje(1001, 'menú', [[{ texto: 'Alarmas', datos: 'al:1:a:0' }, { texto: 'Web', url: 'https://ejemplo.cl/p/1' }], [{ texto: '‹ Menú', datos: 'm:1' }]]);
+    assert.deepEqual(f.enviados()[0].reply_markup, { inline_keyboard: [[{ text: 'Alarmas', callback_data: 'al:1:a:0' }, { text: 'Web', url: 'https://ejemplo.cl/p/1' }], [{ text: '‹ Menú', callback_data: 'm:1' }]] });
+    await tg.editarMensaje(1001, 1, 'otro texto', [[{ texto: 'Volver', datos: 'm:1' }]]);
+    assert.deepEqual(f.editados().map((e) => [e.chat_id, e.message_id, e.text]), [[1001, 1, 'otro texto']]);
+    f.pulsar({ id: 1001, datos: 'm:1', mensajeId: 1 });
+    const lote = await tg.obtenerActualizaciones(undefined, 0);
+    assert.deepEqual(lote[0].callback_query?.data, 'm:1'); assert.equal(lote[0].callback_query?.message?.message_id, 1);
+    await tg.responderCallback(lote[0].callback_query!.id, 'listo');
+    assert.deepEqual(f.callbacks(), [lote[0].callback_query!.id]);
+    await assert.rejects(() => tg.enviarMensaje(1001, 'x', [[{ texto: 'largo', datos: 'x'.repeat(65) }]]), /64 bytes/);
+    await assert.rejects(() => tg.enviarMensaje(1001, 'x', [[{ texto: 'sin acción' }]]), /sin acción/);
+    assert.equal(f.enviados().length, 1, 'lo inválido no llegó a salir');
+  } finally { await f.cerrar(); }
+});
+
 // ------------------------------------------------------------------------------------------------ cliente de mh-api
 interface Peticion { metodo: string; ruta: string; cab: IncomingHttpHeaders; cuerpo: string }
 async function apiFalsa(responder: (p: Peticion) => { status: number; cuerpo?: unknown } | 'colgar') {
@@ -129,7 +148,7 @@ test('ClienteApi: errores de la API → estado y mensaje (detalle de validación
     const salidas = [await c.vincular('x', '1'), await c.yo('1'), await c.yo('1'), await c.yo('1'), await c.yo('1')];
     assert.deepEqual(salidas, [
       { ok: false, status: 400, mensaje: 'código inválido o vencido' }, { ok: false, status: 403, mensaje: 'este Telegram no está vinculado a una cuenta' },
-      { ok: false, status: 429, mensaje: 'demasiados intentos' }, { ok: false, status: 500, mensaje: 'error interno' }, { ok: false, status: 404, mensaje: 'error 404' }]);
+      { ok: false, status: 429, mensaje: 'demasiados intentos' }, { ok: false, status: 500, mensaje: 'error interno', referencia: 'abc' }, { ok: false, status: 404, mensaje: 'error 404' }]);
   } finally { await a.cerrar(); }
 });
 

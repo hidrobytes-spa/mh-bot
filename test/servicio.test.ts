@@ -151,3 +151,95 @@ test('iniciar valida el token con getMe; si falla sigue y lo reintenta en el buc
   assert.equal(s.estado().bot, null);
   await s.detener();
 });
+
+// ------------------------------------------------------------------------------------------------ botones (fase 4)
+import { Navegador } from '../src/bot/navegacion.js';
+import { AHORA } from './ayudas.js';
+
+function armarConBotones(o: { limite?: number } = {}) {
+  const tg = new TelegramSimulado(); const api = apiFalsa();
+  const s = new ServicioBot({ telegram: tg, api, navegador: new Navegador({ api, ahora: () => AHORA }), pollTimeoutS: 1, limitePorMin: o.limite ?? 30, esperaErrorMaxS: 8, dormir: async () => new Promise((r) => setTimeout(r, 1)) });
+  return { tg, api, s };
+}
+
+test('/menu envía el menú con botones y al pulsar uno el MISMO mensaje se edita (no se llena el chat); el callback se responde', async () => {
+  const { tg, s } = armarConBotones();
+  await s.iniciar();
+  tg.usuarioEscribe({ id: 1001, texto: '/menu' });
+  await esperar(() => tg.enviados.length === 1);
+  const menu = tg.enviados[0];
+  assert.ok(menu.texto.includes('Pozos Norte') && menu.teclado!.flat().some((b) => b.datos === 'pa:1'));
+  tg.usuarioPulsa({ id: 1001, datos: 'pa:1', mensajeId: menu.mensajeId });
+  await esperar(() => tg.editados.length === 1);
+  assert.equal(tg.enviados.length, 1, 'no se envió un mensaje nuevo');
+  assert.deepEqual([tg.editados[0].chatId, tg.editados[0].mensajeId], [1001, menu.mensajeId]);
+  assert.ok(tg.editados[0].texto.includes('📊 Estado general') && tg.editados[0].teclado!.flat().some((b) => b.datos === 'el:1:t:0'));
+  assert.equal(tg.callbacksRespondidos.length, 1);
+  await s.detener();
+});
+
+test('un botón de un grupo, de un bot, sin mensaje o de otro chat se ignora (el callback igual se responde, sin consultar nada)', async () => {
+  const { tg, api, s } = armarConBotones();
+  await s.iniciar();
+  tg.usuarioPulsa({ id: 1001, datos: 'pa:1', mensajeId: 1, tipoChat: 'group', chatId: -100 });
+  tg.usuarioPulsa({ id: 1001, datos: 'pa:1', mensajeId: 1, esBot: true });
+  tg.usuarioPulsa({ id: 1001, datos: 'pa:1' });                          // sin mensaje (mensaje inline o muy viejo)
+  tg.usuarioPulsa({ id: 1001, datos: 'pa:1', mensajeId: 1, chatId: 2222 });
+  const ultimo = tg.usuarioPulsa({ id: 1001, datos: 'pa:1', mensajeId: 1 });   // el válido, al final
+  await esperar(() => tg.editados.length === 1);
+  assert.equal(tg.callbacksRespondidos.length, 5); assert.equal(metricas.get('ignorados_no_privado'), 4);
+  assert.equal(api.llamadas.filter((l) => l.metodo === 'panel').length, 1, 'solo el válido consultó');
+  assert.ok(ultimo > 0);
+  await s.detener();
+});
+
+test('botones y mensajes comparten el límite de uso por usuario; se avisa en el propio botón', async () => {
+  const { tg, s } = armarConBotones({ limite: 3 });
+  await s.iniciar();
+  for (let i = 0; i < 5; i++) tg.usuarioPulsa({ id: 1001, datos: 'pa:1', mensajeId: 1 });
+  await esperar(() => tg.callbacksRespondidos.length === 5);
+  assert.equal(tg.editados.length, 3); assert.equal(metricas.get('limite_excedido'), 2);
+  assert.equal(tg.callbacksRespondidos.filter((c) => c.texto?.includes('muy rápido')).length, 2);
+  await s.detener();
+});
+
+test('editar falla: «message is not modified» no hace nada más; cualquier otro fallo envía un mensaje nuevo', async () => {
+  const { tg, s } = armarConBotones();
+  await s.iniciar();
+  tg.editarMensaje = async () => { throw new ErrorTelegram('Telegram respondió 400: Bad Request: message is not modified', 400); };
+  tg.usuarioPulsa({ id: 1001, datos: 'pa:1', mensajeId: 1 });
+  await esperar(() => tg.callbacksRespondidos.length === 1); await new Promise((r) => setTimeout(r, 50));
+  assert.equal(tg.enviados.length, 0);
+  tg.editarMensaje = async () => { throw new ErrorTelegram('Telegram respondió 400: message to edit not found', 400); };
+  tg.usuarioPulsa({ id: 1001, datos: 'pa:1', mensajeId: 1 });
+  await esperar(() => tg.enviados.length === 1);
+  assert.ok(tg.enviados[0].texto.includes('Estado general'));
+  await s.detener();
+});
+
+test('botón inválido: responde «esa opción ya no está disponible» y el bucle sigue; un botón duplicado se procesa una vez', async () => {
+  const { tg, api, s } = armarConBotones();
+  await s.iniciar();
+  tg.usuarioPulsa({ id: 1001, datos: 'basura:1', mensajeId: 1 });
+  await esperar(() => tg.editados.length === 1);
+  assert.ok(tg.editados[0].texto.includes('ya no está disponible'));
+  tg.usuarioPulsa({ id: 1001, datos: 'pa:1', mensajeId: 1, updateId: 70 });
+  await esperar(() => tg.editados.length === 2);
+  tg.reentregar({ update_id: 70, callback_query: { id: 'cb70', from: { id: 1001 }, message: { message_id: 1, chat: { id: 1001, type: 'private' } }, data: 'pa:1' } });
+  tg.usuarioPulsa({ id: 1001, datos: 'mo:1', mensajeId: 1, updateId: 71 });
+  await esperar(() => tg.editados.length === 3);
+  assert.equal(api.llamadas.filter((l) => l.metodo === 'panel').length, 1); assert.equal(metricas.get('duplicados'), 1);
+  await s.detener();
+});
+
+test('un fallo inesperado al armar la respuesta de un botón no detiene el bucle', async () => {
+  const { tg, api, s } = armarConBotones();
+  await s.iniciar();
+  api.panel = async () => { throw new Error('explotó'); };
+  tg.usuarioPulsa({ id: 1001, datos: 'pa:1', mensajeId: 1 });
+  await esperar(() => metricas.get('errores_proceso') === 1);
+  tg.usuarioEscribe({ id: 1001, texto: '/ayuda' });
+  await esperar(() => tg.enviados.length === 1);
+  assert.equal(tg.callbacksRespondidos.length, 1, 'el botón dejó de «cargar» igual');
+  await s.detener();
+});

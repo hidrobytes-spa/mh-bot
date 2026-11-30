@@ -1,6 +1,6 @@
 {
   "name": "mh-bot",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Asistente de Telegram de Monitoreo Hídrico: adaptador de canal (vinculación, menús). No accede a la base de datos: todo pasa por mh-api",
   "type": "module",
@@ -13,7 +13,8 @@
     "start": "node dist/index.js",
     "test": "node --import tsx --import ./test/entorno.mjs --test test/*.test.ts",
     "lint": "tsc --noEmit -p tsconfig.json",
-    "telegram-falso": "tsx scripts/telegram-falso.ts"
+    "telegram-falso": "tsx scripts/telegram-falso.ts",
+    "evaluar-asistente": "tsx scripts/evaluar-asistente.ts"
   },
   "dependencies": {
     "dotenv": "^16.5.0",
